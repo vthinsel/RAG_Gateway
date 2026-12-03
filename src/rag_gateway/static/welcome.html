@@ -37,10 +37,20 @@
     .component .state { font-weight: 700; color: var(--muted); }
     .component .state.ok { color: var(--green); }
     .component .state.bad { color: var(--red); }
-    .flow-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    .component.pipeline { border-left: 4px solid var(--green); }
+    .component.pipeline.bad { border-left-color: var(--red); }
+    .component .default-tag { margin-left: 6px; font-size: 11px; font-weight: 700; color: var(--green); text-transform: uppercase; }
+    #pipelines-title { font-size: 15px; margin: 18px 0 10px; }
     .flow-note { color: var(--muted); font-size: 12px; }
     .flow-scroll { overflow-x: auto; }
-    .gateway-flow { display: block; width: 100%; min-width: 760px; height: auto; }
+    .gateway-flow { display: block; width: 100%; min-width: 860px; height: auto; }
+    .flow-band { fill: #fbfdfb; stroke: #b9cbc2; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .flow-band.qdrant { fill: #f8f7fd; stroke: #c3bce4; }
+    .flow-band-label { fill: var(--ink); font-size: 13px; font-weight: 700; }
+    .flow-band-state { font-size: 12px; font-weight: 700; fill: var(--muted); }
+    .flow-band-state.ok { fill: var(--green); }
+    .flow-band-state.bad { fill: var(--red); }
+    .flow-node .node-detail { fill: var(--muted); font-size: 12px; }
     .flow-lane { fill: #f7faf7; stroke: var(--line); stroke-width: 1.5; }
     .flow-lane-label { fill: var(--muted); font-size: 15px; font-weight: 700; }
     .flow-link { fill: none; stroke: #8ba39a; stroke-width: 2; marker-end: url(#flow-arrow); }
@@ -51,7 +61,7 @@
     .flow-node.bad rect { fill: #fff1ed; stroke: var(--red); }
     .flow-node.unknown rect { fill: #f7f5eb; stroke: #a98d43; }
     .flow-node text { fill: var(--ink); font-family: inherit; }
-    .flow-node .node-title { font-size: 15px; font-weight: 700; }
+    .flow-node .node-title { font-size: 14px; font-weight: 700; }
     .flow-node .node-status { fill: var(--muted); font-size: 12px; }
     .flow-node.ok .node-status { fill: var(--green); }
     .flow-node.bad .node-status { fill: var(--red); }
@@ -76,7 +86,7 @@
 <body>
   <header>
     <h1>Atlas RAG Gateway</h1>
-    <p>Retrieval-augmented chat, document ingestion, and gateway administration.</p>
+    <p>Retrieval-augmented chat, document ingestion, and gateway administration over pluggable RAG pipelines.</p>
   </header>
   <main>
     <section aria-labelledby="status-title">
@@ -91,102 +101,25 @@
         </div>
       </div>
       <div id="components" class="grid" aria-live="polite"></div>
+      <h3 id="pipelines-title" hidden>RAG pipelines</h3>
+      <div id="pipelines" class="grid" aria-live="polite"></div>
       <p id="status-error" role="status"></p>
     </section>
     <section aria-labelledby="flow-title">
-      <div class="flow-heading">
-        <h2 id="flow-title">Gateway architecture and live flow</h2>
-        <span class="flow-note">Component health refreshes automatically every 60 seconds and when you click Refresh status.</span>
-      </div>
+      <h2 id="flow-title">Gateway architecture and live flow</h2>
       <div class="flow-scroll">
-        <svg class="gateway-flow" viewBox="0 0 980 420" role="img"
+        <svg id="gateway-flow" class="gateway-flow" viewBox="0 0 1100 420" role="img"
              aria-labelledby="flow-svg-title flow-svg-description">
           <title id="flow-svg-title">RAG Gateway ingestion and question-answering flows</title>
-          <desc id="flow-svg-description">
-            Documents pass through the loader and embedding service into Atlas. Questions pass
-            through the gateway, embedding and Atlas retrieval, then Ollama generates an answer.
-            Dashed arrows indicate optional hybrid text search.
-          </desc>
-          <defs>
-            <marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5"
-                    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#8ba39a"></path>
-            </marker>
-          </defs>
-          <rect class="flow-lane" x="8" y="12" width="964" height="140" rx="8"></rect>
-          <text class="flow-lane-label" x="26" y="38">Document ingestion</text>
-          <rect class="flow-lane" x="8" y="166" width="964" height="242" rx="8"></rect>
-          <text class="flow-lane-label" x="26" y="192">Question answering</text>
-          <path class="flow-link" d="M 155 94 H 205"></path>
-          <path class="flow-link" d="M 345 94 H 395"></path>
-          <path class="flow-link" d="M 545 94 H 600"></path>
-          <path class="flow-link" d="M 150 278 H 205"></path>
-          <path class="flow-link" d="M 345 278 H 395"></path>
-          <path class="flow-link" d="M 540 278 H 590"></path>
-          <path class="flow-link optional" d="M 345 294 H 365 V 371 H 395"></path>
-          <path class="flow-link" d="M 735 278 H 790"></path>
-          <path class="flow-link" d="M 865 311 V 350"></path>
-          <text class="flow-link-label" x="359" y="348" text-anchor="end">optional text</text>
-          <g class="flow-node" transform="translate(25 61)">
-            <rect width="130" height="66"></rect>
-            <text class="node-title" x="65" y="28" text-anchor="middle">Documents</text>
-            <text class="node-status" x="65" y="49" text-anchor="middle">source files</text>
-          </g>
-          <g class="flow-node" transform="translate(205 61)">
-            <rect width="140" height="66"></rect>
-            <text class="node-title" x="70" y="28" text-anchor="middle">Loader + chunks</text>
-            <text class="node-status" x="70" y="49" text-anchor="middle">parse · split</text>
-          </g>
-          <g class="flow-node" data-component="mongodb_ai_api" transform="translate(395 61)">
-            <rect width="150" height="66"></rect>
-            <text class="node-title" x="75" y="28" text-anchor="middle">Embeddings API</text>
-            <text class="node-status" data-status x="75" y="49" text-anchor="middle">Checking</text>
-          </g>
-          <g class="flow-node" data-component="atlas" transform="translate(600 61)">
-            <rect width="170" height="66"></rect>
-            <text class="node-title" x="85" y="28" text-anchor="middle">Atlas collection</text>
-            <text class="node-status" data-status x="85" y="49" text-anchor="middle">Checking</text>
-          </g>
-          <text class="flow-link-label" x="26" y="230">user query</text>
-          <g class="flow-node" transform="translate(25 245)">
-            <rect width="125" height="66"></rect>
-            <text class="node-title" x="62" y="28" text-anchor="middle">Client</text>
-            <text class="node-status" x="62" y="49" text-anchor="middle">OpenAI API</text>
-          </g>
-          <g class="flow-node" data-component="application" transform="translate(205 245)">
-            <rect width="140" height="66"></rect>
-            <text class="node-title" x="70" y="28" text-anchor="middle">Gateway API</text>
-            <text class="node-status" data-status x="70" y="49" text-anchor="middle">Checking</text>
-          </g>
-          <g class="flow-node" data-component="mongodb_ai_api" transform="translate(395 245)">
-            <rect width="145" height="66"></rect>
-            <text class="node-title" x="72" y="28" text-anchor="middle">Query embedding</text>
-            <text class="node-status" data-status x="72" y="49" text-anchor="middle">Checking</text>
-          </g>
-          <g class="flow-node" data-component="vector_index" transform="translate(590 245)">
-            <rect width="145" height="66"></rect>
-            <text class="node-title" x="72" y="28" text-anchor="middle">Atlas retrieval</text>
-            <text class="node-status" data-status x="72" y="49" text-anchor="middle">Checking</text>
-          </g>
-          <g class="flow-node" data-component="ollama" transform="translate(790 245)">
-            <rect width="150" height="66"></rect>
-            <text class="node-title" x="75" y="28" text-anchor="middle">Ollama</text>
-            <text class="node-status" data-status x="75" y="49" text-anchor="middle">Checking</text>
-          </g>
-          <g class="flow-node" data-component="search_index" transform="translate(395 350)">
-            <rect width="150" height="42"></rect>
-            <text class="node-title" x="75" y="19" text-anchor="middle">Atlas Search</text>
-            <text class="node-status" data-status x="75" y="35" text-anchor="middle">Checking</text>
-          </g>
-          <g class="flow-node" transform="translate(790 350)">
-            <rect width="150" height="42"></rect>
-            <text class="node-title" x="75" y="27" text-anchor="middle">Grounded answer</text>
-          </g>
+          <desc id="flow-svg-description">Loading the configured RAG pipelines.</desc>
+          <text class="flow-link-label" x="26" y="40">Document ingestion and Question answering flows load with the gateway status.</text>
         </svg>
       </div>
-      <p class="flow-note">Solid lines show the standard path; dashed lines show hybrid text retrieval, used by default
-        when RETRIEVAL_HYBRID_ENABLED is on, or per request with <code>hybrid_enabled: true</code>
-        (playground, evaluation, API).</p>
+      <p class="flow-note">Component health refreshes automatically every 60 seconds and when you click Refresh status.
+        Each dashed band is one RAG pipeline with its own embedding model and vector store. Documents and
+        questions go to the pipeline named in the request (<code>pipeline</code>), else the tenant binding
+        (<code>TENANT_PIPELINES</code>), else the default pipeline. Dashed arrows show optional hybrid text
+        retrieval; stages marked "on request" run only when enabled per request (playground, evaluation, API).</p>
     </section>
     <section aria-labelledby="tools-title">
       <h2 id="tools-title">Gateway tools and endpoints</h2>
@@ -229,11 +162,12 @@
         </a>
         <a class="tool" href="/readyz">
           <strong>Readiness endpoint</strong>
-          <span>Check whether required configuration and Atlas connectivity are available.</span>
+          <span>Check whether required configuration and the default RAG pipeline are available.</span>
         </a>
       </nav>
     </section>
   </main>
+  <script src="/static/pipelines.js"></script>
   <script>
     const componentLabels = {
       application: "Gateway application",
@@ -245,6 +179,272 @@
       search_index: "Atlas Search index"
     };
     const healthyStates = ["ok", "connected", "ready", "configured"];
+    const pipelinesGrid = document.querySelector("#pipelines");
+    const flowSvg = document.querySelector("#gateway-flow");
+    const flowTitle = document.querySelector("#flow-svg-title");
+    const flowDescription = document.querySelector("#flow-svg-description");
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    function pipelineItems(data) {
+      return data.pipelines?.items || [];
+    }
+
+    function svgElement(tag, attributes = {}, text) {
+      const element = document.createElementNS(SVG_NS, tag);
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+      if (text !== undefined) element.textContent = text;
+      return element;
+    }
+
+    function readable(value) {
+      return String(value ?? "unknown").replaceAll("_", " ");
+    }
+
+    // SVG text does not wrap, so long model or collection names are shortened; tooltips keep the full text.
+    function fit(text, width, charWidth) {
+      const value = String(text ?? "");
+      const max = Math.max(4, Math.floor((width - 14) / charWidth));
+      return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+    }
+
+    function stateOf(info, { optional = false } = {}) {
+      if (!info || info.status === "unknown") return { cls: "unknown", text: "unknown" };
+      const healthy = healthyStates.includes(info.status);
+      return { cls: healthy ? "ok" : optional ? "unknown" : "bad", text: readable(info.status) };
+    }
+
+    function withMode(state, isDefault) {
+      return { cls: state.cls, text: `${state.text} · ${isDefault ? "default" : "on request"}` };
+    }
+
+    function providerName(provider) {
+      return RagPipelines.component({ provider });
+    }
+
+    // Per-pipeline stage labels and health, derived from /v1/status.
+    function pipelineStages(item, data) {
+      const health = item.health || {};
+      const defaults = item.search_defaults || {};
+      const embedding = {
+        title: providerName(item.embedding?.provider),
+        detail: [item.embedding?.model, item.embedding?.dimensions ? `${item.embedding.dimensions}d` : ""]
+          .filter(Boolean).join(" · "),
+      };
+      const vectorStore = { title: providerName(item.vector_store?.provider), detail: item.vector_store?.name };
+      let stages;
+      if (item.type === "atlas") {
+        stages = {
+          embedding: { ...embedding, state: stateOf(data.mongodb_ai_api) },
+          store: { ...vectorStore, state: stateOf(data.atlas) },
+          retrieval: { title: "Vector search", detail: `index ${item.extra?.vector_index || ""}`.trim(), state: stateOf(data.vector_index) },
+          lexicalState: withMode(stateOf(data.search_index, { optional: !defaults.hybrid }), defaults.hybrid),
+        };
+      } else {
+        const ready = health.status === "ready";
+        const embeddingState = {
+          installed: { cls: "ok", text: "model installed" },
+          missing: { cls: "bad", text: "model missing" },
+        }[health.embedding_model] || { cls: "unknown", text: "unknown" };
+        stages = {
+          embedding: { ...embedding, state: embeddingState },
+          store: {
+            ...vectorStore,
+            state: { cls: ready ? "ok" : "bad", text: readable(health.collection || health.error || health.status) },
+          },
+          retrieval: { title: "Vector search", detail: `${providerName(item.vector_store?.provider)} dense`, state: stateOf({ status: health.status }) },
+          lexicalState: withMode(stateOf({ status: health.status }, { optional: !defaults.hybrid }), defaults.hybrid),
+        };
+      }
+      stages.lexical = item.lexical
+        ? { title: providerName(item.lexical.provider), detail: item.lexical.name, state: stages.lexicalState }
+        : null;
+      stages.reranker = item.reranker
+        ? {
+            title: "Reranker",
+            detail: item.reranker.model || providerName(item.reranker.provider),
+            provider: providerName(item.reranker.provider),
+            state: { cls: defaults.rerank ? "ok" : "", text: defaults.rerank ? "default" : "on request" },
+          }
+        : null;
+      return stages;
+    }
+
+    function drawNode(parent, { x, y, w, h = 70, title, detail, state, provider, live = Boolean(state) }) {
+      const group = svgElement("g", {
+        class: `flow-node ${state?.cls || ""}`.trim(),
+        transform: `translate(${x} ${y})`,
+      });
+      if (live) group.setAttribute("data-live", "");
+      group.append(
+        svgElement("title", {}, [title, provider, detail, state?.text].filter(Boolean).join(" — ")),
+        svgElement("rect", { width: w, height: h }),
+      );
+      const lines = [[title, "node-title", 7.8]];
+      if (detail) lines.push([detail, "node-detail", 6.6]);
+      if (state) lines.push([state.text, "node-status", 6.6]);
+      const step = h / (lines.length + 1);
+      lines.forEach(([text, cls, charWidth], index) => {
+        const line = svgElement("text", {
+          class: cls, x: w / 2, y: (step * (index + 1) + 4).toFixed(1), "text-anchor": "middle",
+        }, fit(text, w, charWidth));
+        if (cls === "node-status") line.setAttribute("data-status", "");
+        group.append(line);
+      });
+      parent.append(group);
+    }
+
+    function drawLink(parent, d, optional = false) {
+      parent.append(svgElement("path", { class: `flow-link${optional ? " optional" : ""}`, d }));
+    }
+
+    function drawBand(parent, item, x, y, w, h) {
+      const healthy = item.health?.status === "ready";
+      parent.append(
+        svgElement("rect", { class: `flow-band ${item.type}`, x, y, width: w, height: h, rx: 8 }),
+        svgElement("text", { class: "flow-band-label", x: x + 14, y: y + 19 },
+          fit(`${RagPipelines.title(item)}${item.default ? " · default" : ""}`, w - 110, 7.4)),
+        svgElement("text", {
+          class: `flow-band-state ${healthy ? "ok" : "bad"}`, x: x + w - 12, y: y + 19, "text-anchor": "end",
+        }, readable(item.health?.status)),
+      );
+    }
+
+    // Draws both lanes with one band per configured pipeline, so every pipeline is visible at once.
+    function renderFlow(data) {
+      const items = pipelineItems(data);
+      const defs = svgElement("defs");
+      const marker = svgElement("marker", {
+        id: "flow-arrow", viewBox: "0 0 10 10", refX: 8, refY: 5,
+        markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse",
+      });
+      marker.append(svgElement("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "#8ba39a" }));
+      defs.append(marker);
+      flowSvg.replaceChildren(flowTitle, flowDescription, defs);
+      flowDescription.textContent = items.length
+        ? `Documents and questions are routed to ${items.length} RAG pipeline(s). `
+          + items.map(item => `${RagPipelines.title(item)}: ${RagPipelines.summary(item)}`).join("; ")
+          + `. Ollama ${data.ollama?.model || ""} generates the grounded answer.`
+        : "No RAG pipeline is reported by the gateway status.";
+
+      const NODE = 70, SMALL = 50, HEADER = 30, GAP = 12, LANE_HEAD = 44;
+      const anyLexical = items.some(item => item.lexical);
+      const ingestBand = HEADER + NODE + 14;
+      const queryBand = HEADER + NODE + 14 + (anyLexical ? SMALL + 12 : 0);
+      const count = Math.max(items.length, 1);
+      const stages = items.map(item => pipelineStages(item, data));
+
+      // Document ingestion lane.
+      const ingestTop = 12;
+      const ingestBandsHeight = count * ingestBand + (count - 1) * GAP;
+      const ingestHeight = LANE_HEAD + ingestBandsHeight + 16;
+      const ingestCy = ingestTop + LANE_HEAD + ingestBandsHeight / 2;
+      flowSvg.append(
+        svgElement("rect", { class: "flow-lane", x: 8, y: ingestTop, width: 1084, height: ingestHeight, rx: 8 }),
+        svgElement("text", { class: "flow-lane-label", x: 26, y: ingestTop + 28 }, "Document ingestion"),
+      );
+      drawNode(flowSvg, { x: 20, y: ingestCy - 35, w: 120, title: "Documents", detail: "source files" });
+      drawNode(flowSvg, { x: 175, y: ingestCy - 35, w: 140, title: "Loader + chunks", detail: "parse · OCR · split" });
+      drawLink(flowSvg, `M 140 ${ingestCy} H 175`);
+      items.forEach((item, index) => {
+        const bandY = ingestTop + LANE_HEAD + index * (ingestBand + GAP);
+        const nodeY = bandY + HEADER;
+        const rowCy = nodeY + NODE / 2;
+        drawBand(flowSvg, item, 335, bandY, 455, ingestBand);
+        drawLink(flowSvg, `M 315 ${ingestCy} H 330 V ${rowCy} H 350`);
+        drawNode(flowSvg, { x: 350, y: nodeY, w: 175, ...stages[index].embedding });
+        drawLink(flowSvg, `M 525 ${rowCy} H 565`);
+        drawNode(flowSvg, { x: 565, y: nodeY, w: 210, ...stages[index].store });
+      });
+
+      // Question answering lane.
+      const queryTop = ingestTop + ingestHeight + 14;
+      const queryBandsHeight = count * queryBand + (count - 1) * GAP;
+      const queryCy = queryTop + LANE_HEAD + queryBandsHeight / 2;
+      const ollamaY = queryCy - 35;
+      const answerY = ollamaY + NODE + 30;
+      const queryHeight = Math.max(LANE_HEAD + queryBandsHeight + 16, answerY + SMALL + 16 - queryTop);
+      flowSvg.append(
+        svgElement("rect", { class: "flow-lane", x: 8, y: queryTop, width: 1084, height: queryHeight, rx: 8 }),
+        svgElement("text", { class: "flow-lane-label", x: 26, y: queryTop + 28 }, "Question answering"),
+        svgElement("text", { class: "flow-link-label", x: 20, y: queryCy - 44 }, "user query"),
+      );
+      drawNode(flowSvg, { x: 20, y: queryCy - 35, w: 120, title: "Client", detail: "chat API" });
+      drawNode(flowSvg, {
+        x: 175, y: queryCy - 35, w: 140, title: "Gateway API",
+        detail: `routes ${items.length} pipeline${items.length === 1 ? "" : "s"}`, state: stateOf(data.application),
+      });
+      drawLink(flowSvg, `M 140 ${queryCy} H 175`);
+      items.forEach((item, index) => {
+        const stage = stages[index];
+        const bandY = queryTop + LANE_HEAD + index * (queryBand + GAP);
+        const nodeY = bandY + HEADER;
+        const rowCy = nodeY + NODE / 2;
+        drawBand(flowSvg, item, 335, bandY, 573, queryBand);
+        drawLink(flowSvg, `M 315 ${queryCy} H 330 V ${rowCy} H 350`);
+        drawNode(flowSvg, {
+          x: 350, y: nodeY, w: 160, title: "Query embedding",
+          detail: [stage.embedding.title, item.embedding?.model].filter(Boolean).join(" "), state: stage.embedding.state,
+        });
+        drawLink(flowSvg, `M 510 ${rowCy} H 540`);
+        drawNode(flowSvg, { x: 540, y: nodeY, w: 175, ...stage.retrieval });
+        if (stage.lexical) {
+          const lexicalY = nodeY + NODE + 12;
+          const lexicalCy = lexicalY + SMALL / 2;
+          drawLink(flowSvg, `M 315 ${queryCy + 20} H 322 V ${lexicalCy} H 350`, true);
+          drawNode(flowSvg, { x: 350, y: lexicalY, w: 175, h: SMALL, title: stage.lexical.title, state: stage.lexical.state });
+          drawLink(flowSvg, `M 525 ${lexicalCy} H 627 V ${nodeY + NODE}`, true);
+          flowSvg.append(svgElement("text", { class: "flow-link-label", x: 636, y: lexicalCy + 4 }, "RRF fusion"));
+        }
+        let lastRight = 715;
+        if (stage.reranker) {
+          drawLink(flowSvg, `M 715 ${rowCy} H 745`);
+          drawNode(flowSvg, { x: 745, y: nodeY, w: 155, ...stage.reranker });
+          lastRight = 900;
+        }
+        drawLink(flowSvg, `M ${lastRight} ${rowCy} H 920 V ${queryCy} H 935`);
+      });
+      drawNode(flowSvg, {
+        x: 935, y: ollamaY, w: 150, title: "Ollama", detail: data.ollama?.model, state: stateOf(data.ollama),
+      });
+      drawLink(flowSvg, `M 1010 ${ollamaY + NODE} V ${answerY}`);
+      drawNode(flowSvg, { x: 935, y: answerY, w: 150, h: SMALL, title: "Grounded answer", detail: "with citations" });
+      flowSvg.setAttribute("viewBox", `0 0 1100 ${queryTop + queryHeight + 12}`);
+    }
+
+    function renderPipelines(data) {
+      const items = pipelineItems(data);
+      document.querySelector("#pipelines-title").hidden = !items.length;
+      pipelinesGrid.replaceChildren();
+      for (const item of items) {
+        const healthy = item.health?.status === "ready";
+        const card = document.createElement("article");
+        card.className = `component pipeline ${healthy ? "" : "bad"}`.trim();
+        const title = document.createElement("h3");
+        title.textContent = RagPipelines.title(item);
+        if (item.default) {
+          const tag = document.createElement("span");
+          tag.className = "default-tag";
+          tag.textContent = "default";
+          title.append(tag);
+        }
+        const state = document.createElement("p");
+        state.className = `state ${healthy ? "ok" : "bad"}`;
+        state.textContent = (item.health?.status || "unknown").replaceAll("_", " ");
+        const details = document.createElement("p");
+        details.textContent = RagPipelines.summary(item);
+        const extra = Object.entries(item.health || {})
+          .filter(([key]) => key !== "status")
+          .map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`)
+          .join(" · ");
+        card.append(title, state, details);
+        if (extra) {
+          const healthDetails = document.createElement("p");
+          healthDetails.textContent = extra;
+          card.append(healthDetails);
+        }
+        pipelinesGrid.append(card);
+      }
+    }
 
     function hybridMode(info) {
       return info.default_enabled ? "hybrid by default" : "hybrid on request";
@@ -254,12 +454,13 @@
     const errorMessage = document.querySelector("#status-error");
 
     function renderStatus(data) {
+      renderPipelines(data);
       overall.textContent = data.status.replaceAll("_", " ");
       overall.className = data.status;
       components.replaceChildren();
       for (const [key, label] of Object.entries(componentLabels)) {
         const info = data[key];
-        if (!info) continue;
+        if (!info || info.status === "not_used") continue;
         const card = document.createElement("article");
         card.className = "component";
         const title = document.createElement("h3");
@@ -284,25 +485,7 @@
         card.append(title, state, details);
         components.append(card);
       }
-      for (const node of document.querySelectorAll(".flow-node[data-component]")) {
-        const key = node.dataset.component;
-        const info = data[key];
-        const state = node.querySelector("[data-status]");
-        if (!info) {
-          node.classList.remove("ok", "bad");
-          node.classList.add("unknown");
-          state.textContent = "unknown";
-          continue;
-        }
-        const healthy = healthyStates.includes(info.status);
-        node.classList.remove("ok", "bad", "unknown");
-        // An unavailable Atlas Search index only blocks readiness when hybrid is the default.
-        const optional = key === "search_index" && !info.default_enabled;
-        node.classList.add(healthy ? "ok" : optional ? "unknown" : "bad");
-        state.textContent = key === "search_index"
-          ? `${info.status.replaceAll("_", " ")} · ${info.default_enabled ? "default" : "on request"}`
-          : info.status.replaceAll("_", " ");
-      }
+      renderFlow(data);
       document.querySelector("#checked-at").textContent = `Checked ${new Date().toLocaleTimeString()}`;
     }
 
@@ -318,10 +501,11 @@
         overall.textContent = "status unavailable";
         overall.className = "not_ready";
         errorMessage.textContent = error.message;
-        for (const node of document.querySelectorAll(".flow-node[data-component]")) {
+        for (const node of document.querySelectorAll(".flow-node[data-live]")) {
           node.classList.remove("ok", "bad");
           node.classList.add("unknown");
-          node.querySelector("[data-status]").textContent = "unavailable";
+          const state = node.querySelector("[data-status]");
+          if (state) state.textContent = "unavailable";
         }
       } finally {
         document.querySelector("#refresh").disabled = false;

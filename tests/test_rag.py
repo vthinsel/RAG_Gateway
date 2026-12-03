@@ -235,7 +235,7 @@ async def test_voyage_embed_retries_rate_limit(monkeypatch: pytest.MonkeyPatch) 
     async def no_wait(delay: float) -> None:
         return None
 
-    monkeypatch.setattr("rag_gateway.voyage.asyncio.sleep", no_wait)
+    monkeypatch.setattr("rag_gateway.pipelines.embedders.voyage.asyncio.sleep", no_wait)
     settings = SimpleNamespace(
         mongodb_api_key="test-key",
         mongodb_api_model_base_url="https://models.example.test/v1",
@@ -974,8 +974,8 @@ def test_welcome_page_and_global_status(
         assert "/tools/environment" in page_response.text
         assert "/tools/playground" in page_response.text
         assert "Gateway architecture and live flow" in page_response.text
-        assert 'class="gateway-flow"' in page_response.text
-        assert 'data-component="vector_index"' in page_response.text
+        assert 'id="gateway-flow"' in page_response.text
+        assert "function renderFlow" in page_response.text
         assert "Document ingestion" in page_response.text
         assert "Question answering" in page_response.text
         assert status_response.status_code == 200
@@ -1636,7 +1636,7 @@ def test_playground_chat_accepts_gateway_admin_key_and_requested_top_k(
             {"retrieval_num_candidates": 12, "retrieval_min_score": 0.0},
         ]
         assert retrieval_response.status_code == 200
-        assert searches == [("tenant-b", 2, False, True), ("default", 5, None, None)]
+        assert searches == [("tenant-b", 2, False, True), ("default", 5, False, False)]
         assert "The example greenhouse opens at 08:00." in upstream_payloads[0]["messages"][-1]["content"]
     finally:
         app.dependency_overrides.pop(get_settings, None)

@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from rag_gateway.config import DEFAULT_PIPELINE_ID
+
 
 class OperationsStore:
     def __init__(self, path: Path) -> None:
@@ -63,6 +65,7 @@ class OperationsStore:
                     rerank_enabled INTEGER,
                     hybrid_enabled INTEGER,
                     run_name TEXT NOT NULL DEFAULT '',
+                    pipeline TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 )
                 """
@@ -98,6 +101,11 @@ class OperationsStore:
                 connection.execute(
                     "ALTER TABLE retrieval_evaluations "
                     "ADD COLUMN run_name TEXT NOT NULL DEFAULT ''"
+                )
+            if "pipeline" not in evaluation_columns:
+                connection.execute(
+                    "ALTER TABLE retrieval_evaluations "
+                    "ADD COLUMN pipeline TEXT NOT NULL DEFAULT ''"
                 )
             evaluations_missing_hash = connection.execute(
                 "SELECT run_id, result_json FROM retrieval_evaluations WHERE dataset_hash = ''"
@@ -267,6 +275,7 @@ class OperationsStore:
         return [
             {
                 **{key: job[key] for key in summary_fields if key in job},
+                "pipeline": job.get("pipeline") or DEFAULT_PIPELINE_ID,
                 "retryable": job.get("status") in {"completed_with_errors", "failed"}
                 and bool(job.get("failed"))
                 and job.get("directory") != "browser upload",
@@ -313,14 +322,15 @@ class OperationsStore:
             "rerank_enabled": rerank_enabled,
             "hybrid_enabled": hybrid_enabled,
             "run_name": run_name,
+            "pipeline": result.get("pipeline") or DEFAULT_PIPELINE_ID,
         }
         with self._connect() as connection:
             connection.execute(
                 """
                 INSERT INTO retrieval_evaluations
                     (run_id, tenant_id, top_k, result_json, metrics_json, case_count,
-                     dataset_hash, rerank_enabled, hybrid_enabled, run_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     dataset_hash, rerank_enabled, hybrid_enabled, run_name, pipeline, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -333,6 +343,7 @@ class OperationsStore:
                     None if rerank_enabled is None else int(rerank_enabled),
                     None if hybrid_enabled is None else int(hybrid_enabled),
                     run_name,
+                    saved["pipeline"],
                     created_at,
                 ),
             )
@@ -359,7 +370,7 @@ class OperationsStore:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT run_id, tenant_id, top_k, metrics_json, case_count, dataset_hash, "
-                "rerank_enabled, hybrid_enabled, run_name, created_at "
+                "rerank_enabled, hybrid_enabled, run_name, pipeline, created_at "
                 "FROM retrieval_evaluations "
                 f"{where} ORDER BY created_at DESC LIMIT ?",
                 (*parameters, limit),
@@ -381,6 +392,7 @@ class OperationsStore:
                 "run_name": row["run_name"] or _evaluation_run_name(
                     row["tenant_id"], row["rerank_enabled"], row["hybrid_enabled"]
                 ),
+                "pipeline": row["pipeline"] or DEFAULT_PIPELINE_ID,
                 "created_at": row["created_at"],
             }
             for row in rows
@@ -404,6 +416,7 @@ class OperationsStore:
             result["dataset_id"] = row["dataset_hash"] or _evaluation_dataset_hash(result)
         result.setdefault("rerank_enabled", None)
         result.setdefault("hybrid_enabled", None)
+        result.setdefault("pipeline", DEFAULT_PIPELINE_ID)
         result.setdefault(
             "run_name",
             _evaluation_run_name(

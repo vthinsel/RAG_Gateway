@@ -353,7 +353,7 @@ async def test_embedding_batches_retries_and_concurrent_tenants(
     async def no_wait(_delay: float) -> None:
         pass
 
-    monkeypatch.setattr("rag_gateway.voyage.asyncio.sleep", no_wait)
+    monkeypatch.setattr("rag_gateway.pipelines.embedders.voyage.asyncio.sleep", no_wait)
     async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
         embedder = VoyageEmbedder(settings, client)
 

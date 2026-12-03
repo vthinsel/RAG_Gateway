@@ -86,6 +86,14 @@
         <input id="token" type="password" autocomplete="off" required>
         <span class="note">Enter the actual GATEWAY_API_KEY secret value, not the text “GATEWAY_API_KEY”. Do not add the “Bearer ” prefix; the page adds it. Restart the gateway after changing its authentication configuration.</span>
       </div>
+      <div class="field">
+        <label for="pipeline">RAG pipeline</label>
+        <select id="pipeline">
+          <option value="">Tenant default</option>
+        </select>
+        <span class="note">Compare pipelines by running the same cases against each one. Score thresholds are pipeline-specific.</span>
+        <p id="pipeline-info" class="pipeline-info" hidden></p>
+      </div>
       <div class="two">
         <div class="field">
           <label for="retrieval-num-candidates">Retrieval candidates</label>
@@ -102,7 +110,7 @@
       </div>
       <label class="checkbox-field" for="rerank-enabled">
         <input id="rerank-enabled" type="checkbox">
-        Enable Atlas Native Reranking
+        Enable reranking <span id="rerank-model" class="note"></span>
       </label>
       <label class="checkbox-field" for="hybrid-enabled">
         <input id="hybrid-enabled" type="checkbox">
@@ -140,8 +148,8 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Run name</th><th>Tenant</th><th>Top K</th><th>Rerank</th><th>Hybrid</th><th>Hit rate</th><th>Recall</th><th>MRR</th><th>Latency</th><th></th></tr></thead>
-          <tbody id="saved-runs"><tr><td colspan="8" class="note">Enter a bearer token and refresh to load saved runs.</td></tr></tbody>
+          <thead><tr><th>Run name</th><th>Pipeline</th><th>Tenant</th><th>Top K</th><th>Rerank</th><th>Hybrid</th><th>Hit rate</th><th>Recall</th><th>MRR</th><th>Latency</th><th></th></tr></thead>
+          <tbody id="saved-runs"><tr><td colspan="11" class="note">Enter a bearer token and refresh to load saved runs.</td></tr></tbody>
         </table>
       </div>
       <div id="comparison" class="compare" aria-live="polite"></div>
@@ -164,6 +172,7 @@
     </section>
     <p class="note"><a href="/">Back to gateway dashboard</a></p>
   </main>
+  <script src="/static/pipelines.js"></script>
   <script>
     const exampleCases = [
       { query: "How long are audit events retained?", expected_document_ids: ["sample-docs/retention-policy.md"], expected_answer: "Service audit events are retained for 90 days." },
@@ -177,7 +186,36 @@
     const baselineSelect = document.querySelector("#baseline-run");
     const comparison = document.querySelector("#comparison");
     let savedRuns = [];
+    let pipelineCatalog = null;
+    const pipelineSelect = document.querySelector("#pipeline");
     casesInput.value = JSON.stringify(exampleCases, null, 2);
+
+    function updatePipelineState() {
+      const info = RagPipelines.resolve(pipelineCatalog, pipelineSelect.value, document.querySelector("#tenant").value.trim());
+      RagPipelines.render(document.querySelector("#pipeline-info"), info);
+      RagPipelines.applyCapabilities(info, {
+        rerank: document.querySelector("#rerank-enabled"),
+        hybrid: document.querySelector("#hybrid-enabled")
+      });
+      document.querySelector("#rerank-model").textContent = info?.reranker ? `(${RagPipelines.component(info.reranker)})` : "";
+      document.querySelector("#retrieval-min-score").placeholder = info ? `Pipeline default ${info.default_min_score}` : "Use configured default";
+    }
+
+    async function refreshPipelines() {
+      const token = document.querySelector("#token").value.trim();
+      if (!token) return;
+      try {
+        pipelineCatalog = await RagPipelines.load(token);
+        RagPipelines.fill(pipelineSelect, pipelineCatalog);
+      } catch {
+        pipelineCatalog = null;
+      }
+      updatePipelineState();
+    }
+
+    document.querySelector("#token").addEventListener("change", refreshPipelines);
+    document.querySelector("#tenant").addEventListener("change", updatePipelineState);
+    pipelineSelect.addEventListener("change", updatePipelineState);
 
     function metricCard(label, value) {
       const card = document.createElement("div");
@@ -203,8 +241,9 @@
     function renderResults(data) {
       const values = data.metrics;
       document.querySelector("#run-settings").textContent =
-        `Candidates: ${data.retrieval_num_candidates ?? "Unknown"} | Minimum vector score: ${data.retrieval_min_score ?? "Unknown"} | Temperature: ${data.temperature ?? "Unknown"} | Answer evaluation: ${data.answer_quality ? `On (judge: ${data.judge_model})` : "Off"}`;
+        `Pipeline: ${data.pipeline_info ? `${RagPipelines.title(data.pipeline_info)} (${RagPipelines.summary(data.pipeline_info)})` : data.pipeline ?? "Unknown"} | Candidates: ${data.retrieval_num_candidates ?? "Unknown"} | Minimum vector score: ${data.retrieval_min_score ?? "Unknown"} | Temperature: ${data.temperature ?? "Unknown"} | Answer evaluation: ${data.answer_quality ? `On (judge: ${data.judge_model})` : "Off"}`;
       metrics.replaceChildren(
+        metricCard("Pipeline", data.pipeline ?? "Unknown"),
         metricCard("Cases", String(values.case_count)),
         metricCard("Reranking", optionLabel(data.rerank_enabled)),
         metricCard("Hybrid search", optionLabel(data.hybrid_enabled)),
@@ -300,6 +339,7 @@
         const row = document.createElement("tr");
         const values = [
           run.run_name,
+          run.pipeline ?? "Unknown",
           run.tenant_id,
           String(run.top_k),
           optionLabel(run.rerank_enabled),
@@ -335,7 +375,7 @@
       if (!data.runs.length) {
         const row = document.createElement("tr");
         const cell = document.createElement("td");
-        cell.colSpan = 10;
+        cell.colSpan = 11;
         cell.className = "note";
         cell.textContent = "No saved runs for this tenant.";
         row.append(cell);
@@ -380,6 +420,12 @@
           return `${name.replaceAll("_", " ")} ${delta}${counts}`;
         }).join(" · ");
         comparison.replaceChildren(title, document.createTextNode(summary));
+        for (const warning of result.warnings || []) {
+          const note = document.createElement("p");
+          note.className = "miss";
+          note.textContent = `Warning: ${warning.message} (${result.pipeline} vs ${result.baseline_pipeline}).`;
+          comparison.append(note);
+        }
       } catch (error) {
         comparison.textContent = error.message;
       }
@@ -413,6 +459,7 @@
             top_k: Number(document.querySelector("#top-k").value),
             rerank_enabled: document.querySelector("#rerank-enabled").checked,
             hybrid_enabled: document.querySelector("#hybrid-enabled").checked,
+            ...(pipelineSelect.value ? { pipeline: pipelineSelect.value } : {}),
             answer_quality: document.querySelector("#answer-quality").checked,
             cases
           })

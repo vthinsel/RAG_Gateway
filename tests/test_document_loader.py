@@ -676,7 +676,7 @@ async def test_lifespan_logs_ollama_models_and_atlas_connection(
     ) in caplog.text
     assert "Atlas Vector Search index is ready: name=rag_chunks_vector" in caplog.text
     assert "Atlas collection tenants: default, lab" in caplog.text
-    assert "Configured Ollama chat model 'qwen2.5:7b' is installed" in caplog.text
+    assert f"Configured Ollama chat model '{settings.ollama_model}' is installed" in caplog.text
     assert "MongoDB AI API model check succeeded: model=voyage-4 dimensions=1024" in caplog.text
     assert len(captured_requests) == 1
     assert captured_requests[0].url == "https://ai.mongodb.com/v1/embeddings"
@@ -852,7 +852,7 @@ def test_atlas_constructor_closes_client_when_index_creation_fails(
             self.closed = True
 
     client = FailedClient()
-    monkeypatch.setattr("rag_gateway.store.MongoClient", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr("rag_gateway.pipelines.atlas.store.MongoClient", lambda *_args, **_kwargs: client)
     with pytest.raises(PyMongoError, match="Cluster is offline"):
         main.AtlasStore(Settings(_env_file=None, mongodb_uri="mongodb://atlas.test"))
     assert client.closed

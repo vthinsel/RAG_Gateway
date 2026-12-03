@@ -6,7 +6,7 @@ from typing import Any
 
 from rag_gateway.config import Settings
 
-SECRET_FIELDS = {"gateway_api_key", "mongodb_uri", "mongodb_api_key"}
+SECRET_FIELDS = {"gateway_api_key", "mongodb_uri", "mongodb_api_key", "qdrant_api_key"}
 
 
 def settings_response(settings: Settings) -> dict[str, Any]:

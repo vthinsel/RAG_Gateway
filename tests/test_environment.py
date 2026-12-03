@@ -1,3 +1,4 @@
+import json
 from hashlib import sha256
 from pathlib import Path
 
@@ -24,6 +25,7 @@ def test_settings_response_redacts_secrets() -> None:
         "gateway_api_key": True,
         "mongodb_uri": True,
         "mongodb_api_key": True,
+        "qdrant_api_key": False,
     }
     assert set(response["settings"]) | set(response["secrets_configured"]) == set(Settings.model_fields)
     assert "gateway-secret" not in repr(response)
@@ -65,7 +67,7 @@ def test_save_settings_persists_values_and_preserves_unmanaged_lines(tmp_path: P
     assert values["GATEWAY_API_KEY"] == "a-new-secret"
     assert values["API_KEY_REGISTRY"] == '{"hash":["tenant-a"]}'
     assert values["MONGODB_URI"] == "mongodb+srv://user:password@cluster.example"
-    assert values["DOCUMENT_LOADER_ROOTS"] == f'["{tmp_path}"]'
+    assert values["DOCUMENT_LOADER_ROOTS"] == json.dumps([str(tmp_path)])
     assert values["RETRIEVAL_MIN_SCORE"] == "0.63"
     assert values["RETRIEVAL_RERANK_ENABLED"] == "true"
     assert values["RETRIEVAL_RERANK_MODEL"] == "rerank-2.5-lite"

@@ -150,6 +150,14 @@
             <label for="token">Gateway bearer token</label>
             <input id="token" name="token" type="password" required autocomplete="off">
           </div>
+          <div class="field">
+            <label for="pipeline">Target RAG pipeline</label>
+            <select id="pipeline" name="pipeline">
+              <option value="">Tenant default</option>
+            </select>
+            <span class="note">Chunks are embedded and stored by this pipeline. Loaded once a bearer token is entered.</span>
+            <p id="pipeline-info" class="pipeline-info" hidden></p>
+          </div>
           <div class="two">
             <div class="field">
               <label for="include">Include extensions (comma-separated)</label>
@@ -199,15 +207,18 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Started</th><th>Tenant</th><th>Status</th><th>Processed</th><th>Result</th><th>Actions</th></tr></thead>
-          <tbody id="job-history"><tr><td colspan="6" class="muted">Load history to view recent jobs.</td></tr></tbody>
+          <thead><tr><th>Started</th><th>Tenant</th><th>Pipeline</th><th>Status</th><th>Processed</th><th>Result</th><th>Actions</th></tr></thead>
+          <tbody id="job-history"><tr><td colspan="7" class="muted">Load history to view recent jobs.</td></tr></tbody>
         </table>
       </div>
     </section>
     <p class="note"><a href="/">Back to gateway dashboard</a></p>
   </main>
+  <script src="/static/pipelines.js"></script>
   <script>
     const form = document.querySelector("#loader-form");
+    const pipelineSelect = document.querySelector("#pipeline");
+    let pipelineCatalog = null;
     const tokenInput = document.querySelector("#token");
     const modelSelect = document.querySelector("#model");
     const message = document.querySelector("#message");
@@ -348,6 +359,29 @@
       return data;
     }
 
+    function updatePipelineState() {
+      RagPipelines.render(
+        document.querySelector("#pipeline-info"),
+        RagPipelines.resolve(pipelineCatalog, pipelineSelect.value, document.querySelector("#tenant").value.trim()),
+        { prefix: "Indexing into" }
+      );
+    }
+
+    async function refreshPipelines() {
+      if (!tokenInput.value.trim()) return;
+      try {
+        pipelineCatalog = await RagPipelines.load(tokenInput.value.trim());
+        RagPipelines.fill(pipelineSelect, pipelineCatalog);
+      } catch {
+        pipelineCatalog = null;
+      }
+      updatePipelineState();
+    }
+
+    tokenInput.addEventListener("change", refreshPipelines);
+    document.querySelector("#tenant").addEventListener("change", updatePipelineState);
+    pipelineSelect.addEventListener("change", updatePipelineState);
+
     document.querySelector("#refresh-models").addEventListener("click", async () => {
       message.textContent = "";
       try {
@@ -415,7 +449,8 @@
               ? extensions(document.querySelector("#include").value)
               : null,
             exclude_extensions: extensions(document.querySelector("#exclude").value),
-            model: modelSelect.value || null
+            model: modelSelect.value || null,
+            pipeline: pipelineSelect.value || null
           })
         });
         activeJob = data.job_id;
@@ -443,6 +478,7 @@
         body.append("relative_paths", JSON.stringify(selectedUploads.map(item => item.path)));
         body.append("tenant_id", document.querySelector("#tenant").value.trim());
         body.append("model", modelSelect.value || "");
+        body.append("pipeline", pipelineSelect.value || "");
         body.append("include_extensions", document.querySelector("#include").value);
         body.append("exclude_extensions", document.querySelector("#exclude").value);
         body.append("sync_folder", selectedFolderRoot && document.querySelector("#sync-folder").checked ? "true" : "false");
@@ -469,7 +505,7 @@
         const done = job.processed || 0;
         const total = job.eligible || 0;
         document.querySelector("#progress").value = total ? Math.round((done / total) * 100) : (job.status.startsWith("completed") ? 100 : 0);
-        document.querySelector("#current").textContent = job.status.startsWith("completed") ? "Loading finished" : (job.current_file || "Preparing scan");
+        document.querySelector("#current").textContent = `${job.pipeline ? `[${job.pipeline}] ` : ""}${job.status.startsWith("completed") ? "Loading finished" : (job.current_file || "Preparing scan")}`;
         eventsList.replaceChildren();
         for (const event of (job.events || []).slice(-40)) {
           const item = document.createElement("li");
@@ -506,7 +542,7 @@
         const data = await api("/v1/document-loader/jobs?limit=25");
         jobHistory.replaceChildren();
         if (!data.jobs.length) {
-          jobHistory.innerHTML = '<tr><td colspan="6" class="muted">No ingestion jobs yet.</td></tr>';
+          jobHistory.innerHTML = '<tr><td colspan="7" class="muted">No ingestion jobs yet.</td></tr>';
           return;
         }
         for (const job of data.jobs) {
@@ -514,6 +550,7 @@
           for (const value of [
             job.created_at ? new Date(job.created_at).toLocaleString() : "—",
             job.tenant_id,
+            job.pipeline || "—",
             job.status.replaceAll("_", " "),
             `${job.processed || 0} / ${job.eligible || 0}`,
             `${job.succeeded || 0} succeeded · ${job.failed || 0} failed · ${job.unchanged || 0} unchanged · ${job.skipped || 0} skipped · ${job.deleted_missing_documents || 0} removed`

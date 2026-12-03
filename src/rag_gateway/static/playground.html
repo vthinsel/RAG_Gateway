@@ -110,6 +110,14 @@
         </select>
       </div>
       <div class="field">
+        <label for="pipeline">RAG pipeline</label>
+        <select id="pipeline">
+          <option value="">Tenant default</option>
+        </select>
+        <span class="note">Loaded from /v1/pipelines once a bearer token is entered. Tenant default follows TENANT_PIPELINES, then DEFAULT_RAG_PIPELINE.</span>
+        <p id="pipeline-info" class="pipeline-info" hidden></p>
+      </div>
+      <div class="field">
         <label for="reasoning-effort">Reasoning effort</label>
         <input id="reasoning-effort" maxlength="64" placeholder="Use configured default">
         <span class="note">Chat only. Leave blank for OLLAMA_REASONING_EFFORT. Benchmark reasoning-on uses this level or high when blank; reasoning-off sends none.</span>
@@ -148,9 +156,9 @@
         <button id="submit" type="button">Run</button>
         <button id="benchmark" class="secondary" type="button">Benchmark all 8 combinations</button>
       </div>
-      <p class="note">Benchmark runs the same chat question across all eight reranking, hybrid-search, and reasoning on/off combinations. Expected document IDs measure source hit rate, not answer correctness.</p>
+      <p class="note">Benchmark runs the same chat question across every reranking, hybrid-search, and reasoning on/off combination supported by the selected pipeline. Expected document IDs measure source hit rate, not answer correctness.</p>
       <p id="activity" class="activity" role="status" aria-live="polite" hidden></p>
-      <p class="note">Chat mode calls the configured local model and includes source citations. Retrieval-only mode shows the matching chunks without generating an answer. Reranking and hybrid search are disabled unless selected here, regardless of the server defaults. Query text is sent to the configured embedding service.</p>
+      <p class="note">Chat mode calls the configured local model and includes source citations. Retrieval-only mode shows the matching chunks without generating an answer. Reranking and hybrid search are disabled unless selected here, regardless of the server defaults. Query text is sent to the embedding service of the selected pipeline.</p>
       <p id="message" role="status" aria-live="polite"></p>
     </section>
     <section id="summary-panel" aria-labelledby="summary-title" hidden>
@@ -182,8 +190,13 @@
     </section>
     <p class="note"><a href="/">Back to gateway dashboard</a></p>
   </main>
+  <script src="/static/pipelines.js"></script>
   <script>
     const message = document.querySelector("#message");
+    const pipelineSelect = document.querySelector("#pipeline");
+    const pipelineInfo = document.querySelector("#pipeline-info");
+    const minScoreInput = document.querySelector("#retrieval-min-score");
+    let pipelineCatalog = null;
     const sources = document.querySelector("#sources");
     const answerPanel = document.querySelector("#answer-panel");
     const answer = document.querySelector("#answer");
@@ -208,6 +221,56 @@
 
     mode.addEventListener("change", updateReasoningEffortState);
     updateReasoningEffortState();
+
+    function selectedPipeline() {
+      return RagPipelines.resolve(pipelineCatalog, pipelineSelect.value, document.querySelector("#tenant").value.trim());
+    }
+
+    function updatePipelineState() {
+      const info = selectedPipeline();
+      RagPipelines.render(pipelineInfo, info);
+      RagPipelines.applyCapabilities(info, {
+        rerank: document.querySelector("#rerank-enabled"),
+        hybrid: document.querySelector("#hybrid-enabled")
+      });
+      // Score scales differ between pipelines (Atlas: 0..1, Qdrant: raw cosine).
+      minScoreInput.placeholder = info ? `Pipeline default ${info.default_min_score}` : "Use configured default";
+      benchmarkButton.textContent = `Benchmark all ${benchmarkCombinations("high").length} combinations`;
+    }
+
+    async function refreshPipelines() {
+      const token = document.querySelector("#token").value.trim();
+      if (!token) return;
+      try {
+        pipelineCatalog = await RagPipelines.load(token);
+        RagPipelines.fill(pipelineSelect, pipelineCatalog);
+      } catch {
+        pipelineCatalog = null;
+      }
+      updatePipelineState();
+    }
+
+    document.querySelector("#token").addEventListener("change", refreshPipelines);
+    document.querySelector("#tenant").addEventListener("change", updatePipelineState);
+    pipelineSelect.addEventListener("change", updatePipelineState);
+
+    function benchmarkCombinations(reasoningOnEffort) {
+      const info = selectedPipeline();
+      const rerankOptions = !info || info.capabilities.rerank ? [false, true] : [false];
+      const hybridOptions = !info || info.capabilities.hybrid ? [false, true] : [false];
+      const combinations = [];
+      for (const reasoning of [
+        { reasoningEnabled: false, reasoningEffort: "none" },
+        { reasoningEnabled: true, reasoningEffort: reasoningOnEffort }
+      ]) {
+        for (const rerankEnabled of rerankOptions) {
+          for (const hybridEnabled of hybridOptions) {
+            combinations.push({ ...reasoning, rerankEnabled, hybridEnabled });
+          }
+        }
+      }
+      return combinations;
+    }
 
     function setActivity(text) {
       activity.textContent = text;
@@ -247,7 +310,8 @@
       if (!query) throw new Error("Enter a question.");
       if (!tenant || tenant.length > 256) throw new Error("Enter a valid tenant ID.");
       if (!Number.isInteger(topK) || topK < 1 || topK > 50) throw new Error("Sources to retrieve must be between 1 and 50.");
-      return { token, query, tenant, topK, expectedDocuments, reasoningEffort, overrides: readOverrides() };
+      const pipeline = pipelineSelect.value;
+      return { token, query, tenant, topK, expectedDocuments, reasoningEffort, pipeline, overrides: readOverrides() };
     }
 
     async function sendRequest(path, payload, token, tenant) {
@@ -314,8 +378,13 @@
       return card;
     }
 
+    function responsePipeline(data) {
+      return data.pipeline || data.rag_pipeline || "unknown";
+    }
+
     function renderSummary(data, sources, elapsedMs, expectedDocuments) {
       summaryMetrics.replaceChildren(
+        metric("Pipeline", responsePipeline(data)),
         metric("Elapsed", `${elapsedMs.toFixed(0)} ms`),
         metric("Token usage", tokenSummary(data)),
         metric("Retrieved chunks", String(sources.length)),
@@ -335,7 +404,7 @@
         const reasoning = result.reasoningEnabled
           ? `on (${result.reasoningEffort})`
           : "off";
-        options.textContent = `Rerank ${result.rerankEnabled ? "on" : "off"} · Hybrid ${result.hybridEnabled ? "on" : "off"} · Reasoning ${reasoning}`;
+        options.textContent = `${result.pipeline ? `${result.pipeline} · ` : ""}Rerank ${result.rerankEnabled ? "on" : "off"} · Hybrid ${result.hybridEnabled ? "on" : "off"} · Reasoning ${reasoning}`;
         row.insertCell().textContent = result.error ? "-" : `${result.elapsedMs.toFixed(0)} ms`;
         row.insertCell().textContent = result.error ? "-" : tokenSummary(result.data);
         row.insertCell().textContent = result.error
@@ -374,6 +443,7 @@
         rerank_enabled: rerankEnabled,
         hybrid_enabled: hybridEnabled
       };
+      if (inputs.pipeline) payload.pipeline = inputs.pipeline;
       if (reasoningEffort) payload.reasoning_effort = reasoningEffort;
       return payload;
     }
@@ -386,6 +456,7 @@
       const lines = [
         `Question: ${markdownCell(context.query)}`,
         `Tenant: ${markdownCell(context.tenant)}`,
+        `RAG pipeline: ${markdownCell(context.resolvedPipeline || context.pipeline || "tenant default")}`,
         `Expected document IDs: ${markdownCell(context.expectedDocuments.join(", ") || "Not provided")}`,
         `Request overrides: ${markdownCell(JSON.stringify(context.overrides))}`,
         "",
@@ -475,7 +546,8 @@
                 query: inputs.query,
                 top_k: inputs.topK,
                 rerank_enabled: rerankEnabled,
-                hybrid_enabled: hybridEnabled
+                hybrid_enabled: hybridEnabled,
+                ...(inputs.pipeline ? { pipeline: inputs.pipeline } : {})
               }
             : chatPayload(inputs, rerankEnabled, hybridEnabled),
           inputs.token,
@@ -520,18 +592,7 @@
         const reasoningOnEffort = inputs.reasoningEffort.toLowerCase() === "none"
           ? "high"
           : inputs.reasoningEffort || "high";
-        const reasoningLevels = [
-          { reasoningEnabled: false, reasoningEffort: "none" },
-          { reasoningEnabled: true, reasoningEffort: reasoningOnEffort }
-        ];
-        const combinations = [];
-        for (const reasoning of reasoningLevels) {
-          for (const rerankEnabled of [false, true]) {
-            for (const hybridEnabled of [false, true]) {
-              combinations.push({ ...reasoning, rerankEnabled, hybridEnabled });
-            }
-          }
-        }
+        const combinations = benchmarkCombinations(reasoningOnEffort);
         const results = [];
         for (const [index, combination] of combinations.entries()) {
           const label = `Rerank ${combination.rerankEnabled ? "on" : "off"}, hybrid ${combination.hybridEnabled ? "on" : "off"}, reasoning ${combination.reasoningEnabled ? `on (${combination.reasoningEffort})` : "off"}`;
@@ -549,8 +610,10 @@
               inputs.token,
               inputs.tenant
             );
+            inputs.resolvedPipeline = responsePipeline(data);
             results.push({
               ...combination,
+              pipeline: data.rag_pipeline,
               data,
               sources: data.sources || [],
               elapsedMs: performance.now() - startedAt

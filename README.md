@@ -10,6 +10,8 @@ The project is built around a practical balance: keep answer generation on infra
 
 Read the [story behind the project](docs/project-story.md), the [beginner's guide in English](docs/beginner-guide-rag-gateway.md), or the [guide en français](docs/guide-debutant-rag-gateway.md) for the architecture, workflows, and user-facing tools.
 
+> **Pipelines:** besides the Atlas pipeline described below, an open Ollama-embeddings + Qdrant pipeline is available; see [RAG Pipelines](#rag-pipelines).
+
 > **Data boundary:** this is not a fully on-premises stack. Document text and query text are sent to the configured MongoDB AI model endpoint for embedding; if reranking is enabled, query text and candidate chunk text are also processed by MongoDB's Native Reranking service. Hybrid search sends query text to Atlas Search; chunks, metadata, and vectors are stored in MongoDB Atlas. Chat generation stays on your Ollama host. Check your organization's data classification, MongoDB AI model terms, Atlas region, retention, and network policy before ingesting real data.
 
 ## Architecture
@@ -386,6 +388,15 @@ Existing indexed documents are not migrated automatically. Re-ingest them to app
 
 Use the same tenant ID at ingestion and query time. `X-Tenant-ID` selects retrieval, chat, and deletion tenant and defaults to `DEFAULT_TENANT_ID`; ingestion sets `tenant_id` in its JSON body. Atlas applies the tenant filter. In shared-key mode callers can choose a tenant ID. With `API_KEY_REGISTRY`, the requested tenant must be in the authenticated key's allowlist. This is key-to-tenant authorization, not per-user identity or document-level ACL filtering.
 
+## RAG Pipelines
+
+The gateway supports pluggable pipelines covering indexing through retrieval:
+
+- **Atlas** (default): Voyage embeddings through the MongoDB AI API, Atlas Vector Search, optional Atlas Search hybrid and `$rerank`.
+- **Qdrant (open)**: embeddings from Ollama (`bge-m3` by default), Qdrant dense search, optional BM25 sparse hybrid search, and optional local fastembed reranking. No cloud service is involved. Install with `pip install ".[qdrant]"` (add `.[rerank]` for reranking), and set `OLLAMA_EMBEDDING_DIMENSIONS` to the model's output size.
+
+Define pipelines with `RAG_PIPELINES`, for example `{"atlas":{"type":"atlas"},"open":{"type":"qdrant"}}`. A pipeline is chosen per request by the optional `pipeline` field (ingest, retrieve, chat and evaluation bodies), otherwise by `TENANT_PIPELINES`, otherwise by `DEFAULT_RAG_PIPELINE`. Pipelines have separate stores, so a document must be ingested into the pipeline that will serve it; the web tools show the pipeline in use. Without `RAG_PIPELINES`, behavior is unchanged from the Atlas-only gateway.
+
 ## Configuration
 
 See `.env.example`. Important settings:
@@ -402,7 +413,18 @@ The authenticated settings editor is available at `/tools/environment`. Enter th
 | `VOYAGE_EMBEDDING_MODEL` | `voyage-4` | Model used for documents and queries |
 | `EMBEDDING_DIMENSIONS` | `1024` | Must match model output and Atlas index |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Local Ollama OpenAI-compatible API |
-| `OLLAMA_MODEL` | `qwen2.5:7b` | Exact locally installed model tag |
+| `RAG_PIPELINES` | `{}` | JSON map of pipeline ID to `{"type":"atlas"\|"qdrant", ...}`; empty means one Atlas pipeline. At most one Atlas pipeline |
+| `DEFAULT_RAG_PIPELINE` | first pipeline | Pipeline used when neither the request nor the tenant selects one |
+| `TENANT_PIPELINES` | `{}` | JSON map of tenant ID to pipeline ID |
+| `QDRANT_URL` / `QDRANT_API_KEY` | `http://localhost:6333` / empty | Qdrant endpoint and optional key |
+| `QDRANT_COLLECTION` | `rag_chunks` | Qdrant collection; `QDRANT_AUTO_CREATE` (default `true`) creates it |
+| `QDRANT_RETRIEVAL_MIN_SCORE` | `0.4` | Minimum dense score for Qdrant pipelines |
+| `QDRANT_RERANK_MODEL` | empty | Optional local fastembed cross-encoder (`.[rerank]` extra) |
+| `OLLAMA_EMBEDDING_MODEL` | `bge-m3` | Ollama embedding model for Qdrant pipelines |
+| `OLLAMA_EMBEDDING_DIMENSIONS` | `1024` | Must match the model and the Qdrant collection |
+| `OLLAMA_EMBEDDING_BASE_URL` | empty | Ollama URL for embeddings; blank reuses `OLLAMA_BASE_URL` |
+| `OLLAMA_EMBEDDING_QUERY_PREFIX` / `OLLAMA_EMBEDDING_DOCUMENT_PREFIX` | empty | Optional prefixes for models that require them |
+| `OLLAMA_MODEL` | `qwen3.5:9b` | Exact locally installed model tag |
 | `OLLAMA_REASONING_EFFORT` | empty | Optional model-supported reasoning level; blank preserves the model default |
 | `UPSTREAM_TIMEOUT_SECONDS` | `180` | Timeout for chat and embedding upstream requests |
 | `OLLAMA_ADMIN_TIMEOUT_SECONDS` | `1800` | Timeout for long-running Ollama administration requests such as model pulls |

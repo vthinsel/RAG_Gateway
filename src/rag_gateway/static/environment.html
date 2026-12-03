@@ -56,6 +56,11 @@
         ["gateway_api_key", "Gateway API key", "secret", "Current key is hidden. Enter a replacement only to rotate it."],
         ["api_key_registry", "API key registry (JSON)", "json", "Map SHA-256 bearer-key hashes to arrays of allowed tenant IDs."]
       ]],
+      ["RAG pipelines", [
+        ["rag_pipelines", "Pipeline definitions (JSON)", "json", "Map pipeline IDs to {\"type\": \"atlas\"|\"qdrant\", ...}. Leave empty to run a single Atlas pipeline. Restart required."],
+        ["default_rag_pipeline", "Default pipeline ID", "text", "Used when a request and its tenant do not select a pipeline. Blank uses the first configured pipeline."],
+        ["tenant_pipelines", "Tenant pipeline bindings (JSON)", "json", "Map tenant IDs to pipeline IDs, for example {\"team-a\": \"local\"}."]
+      ]],
       ["MongoDB Atlas and embeddings", [
         ["mongodb_uri", "MongoDB URI", "secret", "Atlas connection string; stored in .env with restrictive file permissions."],
         ["mongodb_api_model_endpoint", "MongoDB AI API endpoint", "text"],
@@ -67,6 +72,19 @@
         ["voyage_embedding_model", "Embedding model", "text"],
         ["embedding_dimensions", "Embedding dimensions", "number"],
         ["embedding_batch_size", "Embedding batch size", "number"]
+      ]],
+      ["Qdrant and Ollama embeddings", [
+        ["qdrant_url", "Qdrant URL", "text", "Default Qdrant endpoint for qdrant pipelines, for example http://localhost:6333."],
+        ["qdrant_api_key", "Qdrant API key", "secret", "Optional; leave unset for an unauthenticated local Qdrant."],
+        ["qdrant_collection", "Qdrant collection", "text"],
+        ["qdrant_auto_create", "Create the collection on first write", "boolean"],
+        ["qdrant_retrieval_min_score", "Minimum retrieval score (cosine)", "number", "Raw cosine similarity between -1 and 1; not comparable to Atlas scores."],
+        ["qdrant_rerank_model", "Local reranker model", "text", "Optional fastembed cross-encoder, for example BAAI/bge-reranker-base. Blank disables reranking."],
+        ["ollama_embedding_base_url", "Ollama embedding base URL", "text", "Blank reuses the Ollama base URL."],
+        ["ollama_embedding_model", "Ollama embedding model", "text"],
+        ["ollama_embedding_dimensions", "Embedding dimensions", "number", "Must match the model output and the Qdrant collection size."],
+        ["ollama_embedding_query_prefix", "Query prefix", "text", "Optional instruction prefix for models that need one, for example search_query: ."],
+        ["ollama_embedding_document_prefix", "Document prefix", "text"]
       ]],
       ["Ollama and chat", [
         ["ollama_base_url", "Ollama base URL", "text"],
@@ -107,7 +125,7 @@
         ["document_parser_timeout_seconds", "Parser timeout (seconds)", "number"]
       ]]
     ];
-    const secretFields = new Set(["gateway_api_key", "mongodb_uri", "mongodb_api_key"]);
+    const secretFields = new Set(["gateway_api_key", "mongodb_uri", "mongodb_api_key", "qdrant_api_key"]);
     const fields = document.querySelector("#fields");
     const form = document.querySelector("#settings-form");
     const message = document.querySelector("#message");

@@ -39,7 +39,7 @@ from starlette.types import Scope
 
 from rag_gateway.answer_evaluation import AnswerJudgment, citation_statistics, judge_messages
 from rag_gateway.chunking import chunk_text
-from rag_gateway.config import Settings, get_settings
+from rag_gateway.config import DEFAULT_PIPELINE_ID, PipelineDefinition, Settings, get_settings
 from rag_gateway.document_loader import (
     MAX_SOURCE_FILE_BYTES,
     SUPPORTED_EXTENSIONS,
@@ -64,13 +64,22 @@ from rag_gateway.models import (
 )
 from rag_gateway.observability import (
     ObservabilityMiddleware,
-    processing_stage,
     record_request_error,
     request_metrics,
     request_stage,
 )
 from rag_gateway.operations import OperationsStore
-from rag_gateway.rag import add_rag_system_message, extract_user_query, retrieve_context
+from rag_gateway.pipelines import (
+    PipelineBackendError,
+    PipelineCapabilityError,
+    PipelineError,
+    PipelineRouter,
+    RagPipeline,
+    UnknownPipelineError,
+)
+from rag_gateway.pipelines.atlas.pipeline import AtlasPipeline
+from rag_gateway.pipelines.registry import build_qdrant_pipeline
+from rag_gateway.rag import add_rag_system_message, extract_user_query, retrieve_sources
 from rag_gateway.store import AtlasStore
 from rag_gateway.telemetry import (
     Telemetry,
@@ -172,7 +181,10 @@ async def _ensure_atlas_store(app: FastAPI, settings: Settings) -> AtlasStore:
 
 
 async def _initialize_integrations(app: FastAPI, settings: Settings) -> None:
-    if settings.mongodb_uri:
+    uses_atlas = _uses_atlas_pipeline(settings)
+    if not uses_atlas:
+        logger.info("MongoDB Atlas connection check skipped: no Atlas RAG pipeline is configured")
+    elif settings.mongodb_uri:
         logger.info(
             "Starting MongoDB Atlas connection check: host=%s database=%s collection=%s",
             _mongodb_host_label(settings.mongodb_uri),
@@ -235,7 +247,9 @@ async def _initialize_integrations(app: FastAPI, settings: Settings) -> None:
     else:
         logger.warning("MongoDB Atlas connection check skipped: MONGODB_URI is not configured")
 
-    await _check_mongodb_ai_model_api(settings, app.state.http)
+    if uses_atlas:
+        await _check_mongodb_ai_model_api(settings, app.state.http)
+    await _check_qdrant_pipelines(app, settings)
 
     parser = OllamaDocumentParser(
         settings.ollama_base_url,
@@ -269,6 +283,11 @@ async def _initialize_integrations(app: FastAPI, settings: Settings) -> None:
             )
         elif settings.document_loader_enabled:
             logger.info("Configured Ollama document parser model %r is installed", settings.document_parser_model)
+        for model in _ollama_embedding_models(settings):
+            if _model_installed(model, models):
+                logger.info("Configured Ollama embedding model %r is installed", model)
+            else:
+                logger.warning("Configured Ollama embedding model %r is not installed", model)
     except (httpx.HTTPError, ValueError) as error:
         logger.warning(
             "Ollama model discovery failed: endpoint=%s error=%s",
@@ -277,6 +296,49 @@ async def _initialize_integrations(app: FastAPI, settings: Settings) -> None:
         )
     finally:
         parser.close()
+
+
+def _uses_atlas_pipeline(settings: Settings) -> bool:
+    return any(definition.type == "atlas" for definition in settings.effective_rag_pipelines.values())
+
+
+def _ollama_embedding_models(settings: Settings) -> list[str]:
+    models = {
+        definition.embedding_model or settings.ollama_embedding_model
+        for definition in settings.effective_rag_pipelines.values()
+        if definition.type == "qdrant"
+    }
+    return sorted(models)
+
+
+def _model_installed(model: str, models: list[str]) -> bool:
+    def normalized(name: str) -> str:
+        name = name.casefold()
+        return name if ":" in name else f"{name}:latest"
+
+    return normalized(model) in {normalized(name) for name in models}
+
+
+async def _check_qdrant_pipelines(app: FastAPI, settings: Settings) -> None:
+    router = get_pipelines(Request({"type": "http", "app": app}), settings)
+    for pipeline_id, definition in router.definitions.items():
+        if definition.type != "qdrant":
+            continue
+        try:
+            pipeline = router.get(pipeline_id)
+        except HTTPException as error:
+            logger.warning("Qdrant pipeline %r cannot start: %s", pipeline_id, error.detail)
+            continue
+        health = await pipeline.health()
+        log = logger.info if health["status"] == "ready" else logger.warning
+        log(
+            "Qdrant pipeline check: pipeline=%s endpoint=%s collection=%s status=%s details=%s",
+            pipeline_id,
+            pipeline.info.vector_store.endpoint,
+            pipeline.info.vector_store.name,
+            health["status"],
+            {key: value for key, value in health.items() if key != "status"},
+        )
 
 
 @asynccontextmanager
@@ -297,7 +359,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.http = httpx.AsyncClient(timeout=settings.upstream_timeout_seconds)
     app.state.store = None
     app.state.atlas_lock = asyncio.Lock()
-    app.state.atlas_status = "connecting" if settings.mongodb_uri else "not_configured"
+    app.state.atlas_status = (
+        "connecting" if settings.mongodb_uri and _uses_atlas_pipeline(settings) else "not_configured"
+    )
+    app.state.qdrant_clients = {}
     app.state.document_loader_tasks = set()
     app.state.document_loader_job_tasks = {}
     app.state.integration_task = asyncio.create_task(_initialize_integrations(app, settings))
@@ -329,6 +394,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             if app.state.store is not None:
                 await run_in_threadpool(app.state.store.close)
+            for client in app.state.qdrant_clients.values():
+                try:
+                    await client.close()
+                except Exception as error:  # noqa: BLE001 - shutdown must continue
+                    logger.warning("Qdrant client close failed (%s)", type(error).__name__)
+            app.state.qdrant_clients = {}
             await app.state.http.aclose()
         finally:
             await run_in_threadpool(app.state.telemetry.close)
@@ -472,6 +543,47 @@ def get_embedder(request: Request, settings: Settings = Depends(get_settings)) -
     return VoyageEmbedder(settings, request.app.state.http)
 
 
+def _lazy_dependency(request: Request, dependency: Callable[..., Any], *args: Any) -> Any:
+    # Plugin dependencies are resolved only when a pipeline is used, but must still
+    # honor FastAPI dependency overrides.
+    override = request.app.dependency_overrides.get(dependency)
+    return override() if override is not None else dependency(request, *args)
+
+
+def get_pipelines(request: Request, settings: Settings = Depends(get_settings)) -> PipelineRouter:
+    def build(pipeline_id: str, definition: PipelineDefinition) -> RagPipeline:
+        if definition.type == "atlas":
+            return AtlasPipeline(
+                pipeline_id, definition, settings,
+                _lazy_dependency(request, get_store),
+                _lazy_dependency(request, get_embedder, settings),
+            )
+        clients = getattr(request.app.state, "qdrant_clients", None)
+        if clients is None:
+            clients = request.app.state.qdrant_clients = {}
+        try:
+            return build_qdrant_pipeline(pipeline_id, definition, settings, request.app.state.http, clients)
+        except RuntimeError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+
+    return PipelineRouter(settings, build)
+
+
+def _resolve_pipeline(
+    pipelines: PipelineRouter, tenant_id: str | None, requested: str | None = None,
+) -> RagPipeline:
+    try:
+        return pipelines.resolve(tenant_id, requested)
+    except UnknownPipelineError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _pipeline_http_error(error: PipelineError) -> HTTPException:
+    if isinstance(error, PipelineBackendError):
+        return HTTPException(status_code=502, detail=f"RAG pipeline backend failed: {error}")
+    return HTTPException(status_code=422, detail=str(error))
+
+
 def get_tenant_id(
     x_tenant_id: str | None,
     settings: Settings,
@@ -499,14 +611,21 @@ def _requested_overrides(body: dict[str, Any]) -> RequestOverrides:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-def _retrieval_diagnostics(body: dict[str, Any], settings: Settings) -> dict[str, Any]:
+def _retrieval_diagnostics(
+    body: dict[str, Any], settings: Settings, pipeline: RagPipeline | None = None,
+) -> dict[str, Any]:
     defaults = {
         "top_k": settings.retrieval_top_k,
         "rerank_enabled": settings.retrieval_rerank_enabled,
         "hybrid_enabled": settings.retrieval_hybrid_enabled,
         "retrieval_num_candidates": settings.retrieval_num_candidates,
-        "retrieval_min_score": settings.retrieval_min_score,
+        "retrieval_min_score": (
+            pipeline.info.default_min_score if pipeline is not None else settings.retrieval_min_score
+        ),
     }
+    if pipeline is not None:
+        defaults["rerank_enabled"] = defaults["rerank_enabled"] and pipeline.capabilities.rerank
+        defaults["hybrid_enabled"] = defaults["hybrid_enabled"] and pipeline.capabilities.hybrid
     return {key: defaults[key] if body.get(key) is None else body[key] for key in defaults}
 
 
@@ -591,6 +710,14 @@ async def favicon() -> FileResponse:
     )
 
 
+@app.get("/static/pipelines.js", include_in_schema=False)
+async def pipelines_script() -> FileResponse:
+    return FileResponse(
+        Path(__file__).parent / "static" / "pipelines.js",
+        media_type="text/javascript",
+    )
+
+
 @app.get("/v1/status", include_in_schema=False)
 async def gateway_status(
     request: Request,
@@ -625,8 +752,14 @@ async def gateway_status(
         "default_enabled": settings.retrieval_hybrid_enabled,
     }
 
+    uses_atlas = _uses_atlas_pipeline(settings)
     store = getattr(request.app.state, "store", None)
-    if store is not None or settings.mongodb_uri:
+    if not uses_atlas:
+        status["atlas"] = {"status": "not_used"}
+        status["vector_index"]["status"] = "not_used"
+        status["search_index"]["status"] = "not_used"
+        status["mongodb_ai_api"]["status"] = "not_used"
+    elif store is not None or settings.mongodb_uri:
         try:
             store = await _ensure_atlas_store(request.app, settings)
             status["atlas"] = {"status": "connected"}
@@ -664,6 +797,7 @@ async def gateway_status(
         settings.ollama_model,
         min(settings.document_parser_timeout_seconds, settings.upstream_timeout_seconds),
     )
+    models: list[str] | None = None
     try:
         models = await asyncio.to_thread(parser.list_models)
         matching_model = any(
@@ -677,40 +811,90 @@ async def gateway_status(
     finally:
         parser.close()
 
-    components = (
-        status["atlas"]["status"] == "connected",
-        status["vector_index"]["status"] == "ready",
+    router = get_pipelines(request, settings)
+    items = []
+    for entry in router.describe_all():
+        if router.definitions[entry["id"]].type == "atlas":
+            health = _atlas_pipeline_health(status, settings)
+        else:
+            health = await _qdrant_pipeline_health(router, entry, models)
+        capabilities = entry["capabilities"]
+        search_defaults = {
+            "hybrid": settings.retrieval_hybrid_enabled and capabilities["hybrid"],
+            "rerank": settings.retrieval_rerank_enabled and capabilities["rerank"],
+        }
+        items.append({**entry, "health": health, "search_defaults": search_defaults})
+    status["pipelines"] = {"default": router.default_id, "items": items}
+
+    components = [
         status["ollama"]["status"] == "connected",
-        status["mongodb_ai_api"]["status"] == "configured",
         bool(settings.gateway_api_key or settings.api_key_registry),
-    )
-    if settings.retrieval_hybrid_enabled:
-        components += (status["search_index"]["status"] == "ready",)
+        *(item["health"]["status"] == "ready" for item in items),
+    ]
+    if uses_atlas:
+        components.append(status["mongodb_ai_api"]["status"] == "configured")
     if not all(components):
-        status["status"] = (
-            "not_ready"
-            if status["atlas"]["status"] in {"not_configured", "connecting", "unavailable", "error"}
-            or status["vector_index"]["status"] in {"missing", "unavailable"}
-            or settings.retrieval_hybrid_enabled
-            and status["search_index"]["status"] in {"missing", "unavailable"}
-            else "degraded"
-        )
+        default_health = next(item["health"] for item in items if item["default"])
+        status["status"] = "not_ready" if default_health["status"] == "unavailable" else "degraded"
     return status
+
+
+def _atlas_pipeline_health(status: dict[str, Any], settings: Settings) -> dict[str, Any]:
+    vector = status["vector_index"]["status"]
+    search = status["search_index"]["status"]
+    health = {"atlas": status["atlas"]["status"], "vector_index": vector, "search_index": search}
+    if (
+        status["atlas"]["status"] != "connected"
+        or vector in {"missing", "unavailable"}
+        or settings.retrieval_hybrid_enabled and search in {"missing", "unavailable"}
+    ):
+        return {"status": "unavailable", **health}
+    if vector != "ready" or settings.retrieval_hybrid_enabled and search != "ready":
+        return {"status": "degraded", **health}
+    return {"status": "ready", **health}
+
+
+async def _qdrant_pipeline_health(
+    router: PipelineRouter, entry: dict[str, Any], models: list[str] | None,
+) -> dict[str, Any]:
+    try:
+        health = await router.get(entry["id"]).health()
+    except HTTPException as error:
+        health = {"status": "unavailable", "error": str(error.detail)}
+    if models is None:
+        health["embedding_model"] = "unknown"
+    elif _model_installed(entry["embedding"]["model"], models):
+        health["embedding_model"] = "installed"
+    else:
+        health["embedding_model"] = "missing"
+        health["status"] = "unavailable"
+    return health
 
 
 @app.get("/readyz")
 async def readiness(request: Request) -> JSONResponse:
     settings = get_settings()
+    router = get_pipelines(request, settings)
+    default_is_atlas = router.definitions[router.default_id].type == "atlas"
     missing_configuration = []
-    if not settings.mongodb_uri:
+    if default_is_atlas and not settings.mongodb_uri:
         missing_configuration.append("MONGODB_URI")
     if not (settings.gateway_api_key or settings.api_key_registry):
         missing_configuration.append("GATEWAY_API_KEY or API_KEY_REGISTRY")
-    if not settings.mongodb_api_key:
+    if default_is_atlas and not settings.mongodb_api_key:
         missing_configuration.append("MONGODB_API_KEY")
     if missing_configuration:
         logger.warning("Readiness check missing configuration: %s", ", ".join(missing_configuration))
         return JSONResponse(status_code=503, content={"status": "not_ready"})
+    if not default_is_atlas:
+        try:
+            health = await router.get(router.default_id).health()
+        except HTTPException as error:
+            health = {"status": "unavailable", "error": error.detail}
+        if health["status"] != "ready":
+            logger.warning("Default RAG pipeline is not ready: %s", health)
+            return JSONResponse(status_code=503, content={"status": "not_ready"})
+        return JSONResponse(content={"status": "ready"})
     try:
         store = await _ensure_atlas_store(request.app, settings)
         if settings.retrieval_hybrid_enabled:
@@ -1058,8 +1242,7 @@ async def _queue_document_loader_job(
     model: str | None,
     request: Request,
     settings: Settings,
-    store: AtlasStore,
-    embedder: VoyageEmbedder,
+    pipeline: RagPipeline,
     cleanup_directory: bool = False,
     file_paths: tuple[str, ...] | None = None,
     folder_sync_root: str | None = None,
@@ -1098,6 +1281,7 @@ async def _queue_document_loader_job(
         "created_at": datetime.now(UTC).isoformat(),
         "directory": "browser upload" if cleanup_directory else str(directory),
         "tenant_id": tenant_id,
+        "pipeline": pipeline.id,
         "model": parser.model,
         "recursive": recursive,
         "include_extensions": sorted(include_extensions) if include_extensions else None,
@@ -1121,30 +1305,17 @@ async def _queue_document_loader_job(
 
     async def ingest_parsed_document(document: ParsedDocument) -> dict[str, Any]:
         chunks = chunk_text(document.text, settings.chunk_size, settings.chunk_overlap)
-        with usage_tenant(document.tenant_id):
-            embeddings = await embedder.embed(chunks, input_type="document")
-        count = await run_in_threadpool(
-            store.replace_document,
+        count = await pipeline.index_document(
             document.tenant_id,
             document.document_id,
             chunks,
-            embeddings,
             document.metadata,
             document.source_file_sha256,
         )
         return {"chunks_upserted": count}
 
     async def should_skip_unchanged(document_id: str, source_hash: str) -> bool:
-        current_check = getattr(store, "document_is_current", None)
-        if not callable(current_check):
-            return False
-        return await run_in_threadpool(
-            current_check,
-            tenant_id,
-            document_id,
-            source_hash,
-            parser.model,
-        )
+        return await pipeline.document_is_current(tenant_id, document_id, source_hash, parser.model)
 
     def update_progress(event: dict[str, Any]) -> None:
         job.update({key: value for key, value in event.items() if key != "message"})
@@ -1190,11 +1361,11 @@ async def _queue_document_loader_job(
             job.update(asdict(summary))
             job["directory"] = "browser upload" if cleanup_directory else str(directory)
             job["tenant_id"] = tenant_id
+            job["pipeline"] = pipeline.id
             job["model"] = parser.model
             if folder_sync_root is not None:
                 if summary.status == "completed" and summary.failed == 0:
-                    deleted = await run_in_threadpool(
-                        store.delete_missing_folder_documents,
+                    deleted = await pipeline.delete_missing_folder_documents(
                         tenant_id,
                         folder_sync_root,
                         folder_manifest or (),
@@ -1258,8 +1429,7 @@ async def start_document_loader_job(
     request: Request,
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, Any]:
     _require_document_loader(settings)
     if allowed_tenants is not None and body.tenant_id not in allowed_tenants:
@@ -1284,8 +1454,7 @@ async def start_document_loader_job(
         model=body.model,
         request=request,
         settings=settings,
-        store=store,
-        embedder=embedder,
+        pipeline=_resolve_pipeline(pipelines, body.tenant_id, body.pipeline),
     )
 
 
@@ -1299,14 +1468,15 @@ async def upload_document_loader_files(
     include_extensions: str = Form(default=""),
     exclude_extensions: str = Form(default=""),
     sync_folder: bool = Form(default=False),
+    pipeline: str = Form(default="", max_length=64),
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, Any]:
     _require_document_loader(settings)
     if allowed_tenants is not None and tenant_id not in allowed_tenants:
         raise HTTPException(status_code=403, detail="API key is not authorized for this tenant")
+    selected_pipeline = _resolve_pipeline(pipelines, tenant_id, pipeline or None)
     tasks: set[asyncio.Task[Any]] = request.app.state.document_loader_tasks
     if sum(not task.done() for task in tasks) >= settings.document_loader_max_active_jobs:
         raise HTTPException(status_code=429, detail="Maximum active document-loader jobs reached")
@@ -1408,8 +1578,7 @@ async def upload_document_loader_files(
             model=model or None,
             request=request,
             settings=settings,
-            store=store,
-            embedder=embedder,
+            pipeline=selected_pipeline,
             cleanup_directory=True,
             folder_sync_root=folder_sync_root,
             folder_manifest=tuple(sorted(seen_paths)) if folder_sync_root is not None else None,
@@ -1470,8 +1639,7 @@ async def retry_failed_document_loader_files(
     request: Request,
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, Any]:
     _require_document_loader(settings)
     operations: OperationsStore = request.app.state.operations
@@ -1516,8 +1684,7 @@ async def retry_failed_document_loader_files(
         model=job["model"],
         request=request,
         settings=settings,
-        store=store,
-        embedder=embedder,
+        pipeline=_resolve_pipeline(pipelines, job["tenant_id"], job.get("pipeline")),
         file_paths=tuple(failed_files),
     )
 
@@ -1597,32 +1764,49 @@ async def ingest_document(
     body: IngestDocument,
     allowed_tenants: list[str] | None = Depends(require_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> IngestResult:
     if allowed_tenants is not None and body.tenant_id not in allowed_tenants:
         raise HTTPException(status_code=403, detail="API key is not authorized for this tenant")
     if len(body.text) > settings.max_document_chars:
         raise HTTPException(status_code=413, detail="Document exceeds MAX_DOCUMENT_CHARS")
+    pipeline = _resolve_pipeline(pipelines, body.tenant_id, body.pipeline)
     chunks = chunk_text(body.text, settings.chunk_size, settings.chunk_overlap)
     try:
-        with usage_tenant(body.tenant_id):
-            embeddings = await embedder.embed(chunks, input_type="document")
-        count = await run_in_threadpool(
-            store.replace_document,
-            body.tenant_id,
-            body.document_id,
-            chunks,
-            embeddings,
-            body.metadata,
-        )
+        count = await pipeline.index_document(body.tenant_id, body.document_id, chunks, body.metadata)
+    except PipelineCapabilityError as error:
+        raise _pipeline_http_error(error) from error
     except (httpx.HTTPError, RuntimeError, PyMongoError) as error:
         raise HTTPException(status_code=502, detail=f"Ingestion failed: {error}") from error
     return IngestResult(
         document_id=body.document_id,
         tenant_id=body.tenant_id,
         chunks_upserted=count,
+        pipeline=pipeline.id,
     )
+
+
+def _requested_pipeline(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or len(value) > 64:
+        raise HTTPException(status_code=422, detail="pipeline must be a pipeline identifier string")
+    return value
+
+
+def _chunk_tenant(tenant_id: str, allowed_tenants: list[str] | None) -> str:
+    if not tenant_id or len(tenant_id) > 256:
+        raise HTTPException(status_code=400, detail="Invalid tenant ID")
+    if allowed_tenants is not None and tenant_id not in allowed_tenants:
+        raise HTTPException(status_code=403, detail="API key is not authorized for this tenant")
+    return tenant_id
+
+
+async def _pipeline_call(awaitable: Any) -> Any:
+    try:
+        return await awaitable
+    except PipelineError as error:
+        raise _pipeline_http_error(error) from error
 
 
 @app.delete(
@@ -1631,64 +1815,78 @@ async def ingest_document(
 async def delete_document(
     document_id: str,
     x_tenant_id: str | None = Header(default=None),
+    pipeline: str | None = None,
     allowed_tenants: list[str] | None = Depends(require_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, int]:
     tenant_id = get_tenant_id(x_tenant_id, settings, allowed_tenants)
-    deleted = await run_in_threadpool(store.delete_document, tenant_id, document_id)
+    selected = _resolve_pipeline(pipelines, tenant_id, _requested_pipeline(pipeline))
+    deleted = await _pipeline_call(selected.delete_document(tenant_id, document_id))
     return {"deleted_chunks": deleted}
+
+
+@app.get("/v1/pipelines")
+async def list_rag_pipelines(
+    allowed_tenants: list[str] | None = Depends(require_tool_api_key),
+    pipelines: PipelineRouter = Depends(get_pipelines),
+) -> dict[str, Any]:
+    bindings = {
+        tenant_id: pipeline_id
+        for tenant_id, pipeline_id in pipelines.settings.tenant_pipelines.items()
+        if allowed_tenants is None or tenant_id in allowed_tenants
+    }
+    return {"default": pipelines.default_id, "pipelines": pipelines.describe_all(), "tenant_bindings": bindings}
 
 
 @app.get("/v1/chunks/tenants")
 async def list_chunk_tenants(
+    pipeline: str | None = None,
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
-    store: AtlasStore = Depends(get_store),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, Any]:
-    statistics = await run_in_threadpool(store.list_tenant_statistics, allowed_tenants)
-    return {"tenants": statistics}
+    selected = _resolve_pipeline(pipelines, None, _requested_pipeline(pipeline))
+    statistics = await _pipeline_call(selected.list_tenant_statistics(allowed_tenants))
+    return {"pipeline": selected.id, "tenants": statistics}
 
 
 @app.get("/v1/chunks/documents")
 async def list_chunk_documents(
     tenant_id: str,
+    pipeline: str | None = None,
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
-    store: AtlasStore = Depends(get_store),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, Any]:
-    if not tenant_id or len(tenant_id) > 256:
-        raise HTTPException(status_code=400, detail="Invalid tenant ID")
-    if allowed_tenants is not None and tenant_id not in allowed_tenants:
-        raise HTTPException(status_code=403, detail="API key is not authorized for this tenant")
-    documents = await run_in_threadpool(store.list_documents, tenant_id)
-    return {"tenant_id": tenant_id, "documents": documents}
+    _chunk_tenant(tenant_id, allowed_tenants)
+    selected = _resolve_pipeline(pipelines, tenant_id, _requested_pipeline(pipeline))
+    documents = await _pipeline_call(selected.list_documents(tenant_id))
+    return {"tenant_id": tenant_id, "pipeline": selected.id, "documents": documents}
 
 
 @app.delete("/v1/chunks/documents/{document_id:path}")
 async def delete_chunk_document(
     document_id: str,
     tenant_id: str,
+    pipeline: str | None = None,
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
-    store: AtlasStore = Depends(get_store),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, int]:
-    if not tenant_id or len(tenant_id) > 256:
-        raise HTTPException(status_code=400, detail="Invalid tenant ID")
-    if allowed_tenants is not None and tenant_id not in allowed_tenants:
-        raise HTTPException(status_code=403, detail="API key is not authorized for this tenant")
-    deleted = await run_in_threadpool(store.delete_document, tenant_id, document_id)
+    _chunk_tenant(tenant_id, allowed_tenants)
+    selected = _resolve_pipeline(pipelines, tenant_id, _requested_pipeline(pipeline))
+    deleted = await _pipeline_call(selected.delete_document(tenant_id, document_id))
     return {"deleted_chunks": deleted}
 
 
 @app.delete("/v1/chunks/tenant")
 async def delete_chunk_tenant(
     tenant_id: str,
+    pipeline: str | None = None,
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
-    store: AtlasStore = Depends(get_store),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, int]:
-    if not tenant_id or len(tenant_id) > 256:
-        raise HTTPException(status_code=400, detail="Invalid tenant ID")
-    if allowed_tenants is not None and tenant_id not in allowed_tenants:
-        raise HTTPException(status_code=403, detail="API key is not authorized for this tenant")
-    deleted = await run_in_threadpool(store.delete_tenant, tenant_id)
+    _chunk_tenant(tenant_id, allowed_tenants)
+    selected = _resolve_pipeline(pipelines, tenant_id, _requested_pipeline(pipeline))
+    deleted = await _pipeline_call(selected.delete_tenant(tenant_id))
     return {"deleted_chunks": deleted}
 
 
@@ -1699,8 +1897,7 @@ async def retrieve(
     x_tenant_id: str | None = Header(default=None),
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, Any]:
     query = body.get("query")
     if not isinstance(query, str) or not query.strip():
@@ -1710,27 +1907,30 @@ async def retrieve(
     rerank_enabled = _requested_rerank_enabled(body.get("rerank_enabled"))
     hybrid_enabled = _requested_hybrid_enabled(body.get("hybrid_enabled"))
     overrides = _requested_overrides(body)
+    pipeline = _resolve_pipeline(pipelines, tenant_id, _requested_pipeline(body.get("pipeline")))
     diagnostics = request.scope.setdefault("state", {}).setdefault("diagnostics", {})
-    diagnostics.update({"retrieval_options": _retrieval_diagnostics(body, settings),
+    diagnostics.update({"pipeline": pipeline.id, "pipeline_type": pipeline.info.type,
+                        "retrieval_options": _retrieval_diagnostics(body, settings, pipeline),
                         "query_chars": min(len(query), settings.max_query_chars)})
     try:
         async with request_stage(request.scope, "retrieval"):
-            sources = await retrieve_context(
+            sources = await retrieve_sources(
+                pipeline,
                 query[: settings.max_query_chars],
                 tenant_id,
                 settings,
-                embedder,
-                store,
                 top_k,
                 rerank_enabled,
                 hybrid_enabled,
                 overrides.retrieval_num_candidates,
                 overrides.retrieval_min_score,
             )
+    except PipelineCapabilityError as error:
+        raise _pipeline_http_error(error) from error
     except (httpx.HTTPError, RuntimeError, PyMongoError) as error:
         raise HTTPException(status_code=502, detail=f"Retrieval failed: {error}") from error
     diagnostics["source_count"] = len(sources)
-    return {"data": sources}
+    return {"pipeline": pipeline.id, "data": sources}
 
 
 async def _evaluation_completion(
@@ -1825,30 +2025,27 @@ async def evaluate_retrieval(
     request: Request,
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> dict[str, Any]:
     tenant_id = get_tenant_id(body.tenant_id, settings, allowed_tenants)
+    pipeline = _resolve_pipeline(pipelines, tenant_id, body.pipeline)
     diagnostics = request.scope.setdefault("state", {}).setdefault("diagnostics", {})
-    diagnostics.update({"retrieval_options": _retrieval_diagnostics(body.model_dump(), settings),
+    diagnostics.update({"pipeline": pipeline.id, "pipeline_type": pipeline.info.type,
+                        "retrieval_options": _retrieval_diagnostics(body.model_dump(), settings, pipeline),
                         "case_count": len(body.cases), "cases_completed": 0, "case_timings": []})
-    retrieval_overrides = body.model_dump(
-        include={"retrieval_num_candidates", "retrieval_min_score"}, exclude_none=True
-    )
-    rerank_enabled = (
-        settings.retrieval_rerank_enabled
-        if body.rerank_enabled is None
-        else body.rerank_enabled
-    )
-    hybrid_enabled = (
-        settings.retrieval_hybrid_enabled
-        if body.hybrid_enabled is None
-        else body.hybrid_enabled
-    )
+    try:
+        rerank_enabled, hybrid_enabled = pipeline.resolve_options(
+            body.rerank_enabled, body.hybrid_enabled,
+            settings.retrieval_rerank_enabled, settings.retrieval_hybrid_enabled,
+        )
+    except PipelineCapabilityError as error:
+        raise _pipeline_http_error(error) from error
     run_name = (
         f"tenant={tenant_id} | rerank={'on' if rerank_enabled else 'off'} "
         f"| hybrid={'on' if hybrid_enabled else 'off'}"
     )
+    if len(pipelines.ids) > 1:
+        run_name += f" | pipeline={pipeline.id}"
     if body.answer_quality:
         run_name += " | answer-quality=on"
     cases = []
@@ -1869,17 +2066,14 @@ async def evaluate_retrieval(
         case_completed = False
         try:
             async with request_stage(request.scope, "retrieval"):
-                with usage_tenant(tenant_id), processing_stage("embedding"):
-                    vector = (await embedder.embed([query], input_type="query"))[0]
-                sources = await run_in_threadpool(
-                    store.search,
+                sources = await pipeline.retrieve(
                     tenant_id,
-                    vector,
+                    query,
                     body.top_k,
-                    query=query,
                     rerank_enabled=rerank_enabled,
                     hybrid_enabled=hybrid_enabled,
-                    **retrieval_overrides,
+                    retrieval_num_candidates=body.retrieval_num_candidates,
+                    retrieval_min_score=body.retrieval_min_score,
                 )
             latency_ms = (asyncio.get_running_loop().time() - started_at) * 1000
             quality = None
@@ -1894,7 +2088,7 @@ async def evaluate_retrieval(
         except (httpx.HTTPError, RuntimeError, PyMongoError) as error:
             raise HTTPException(
                 status_code=502,
-                detail=f"Evaluation failed: {type(error).__name__}",
+                detail=f"Evaluation failed: {type(error.__cause__ or error).__name__}",
             ) from error
         finally:
             diagnostics["case_timings"].append({
@@ -1940,6 +2134,8 @@ async def evaluate_retrieval(
     case_count = len(cases)
     result = {
         "tenant_id": tenant_id,
+        "pipeline": pipeline.id,
+        "pipeline_info": pipeline.info.as_dict(),
         "top_k": body.top_k,
         "rerank_enabled": rerank_enabled,
         "hybrid_enabled": hybrid_enabled,
@@ -1950,7 +2146,7 @@ async def evaluate_retrieval(
             if body.retrieval_num_candidates is None else body.retrieval_num_candidates
         ),
         "retrieval_min_score": (
-            settings.retrieval_min_score
+            pipeline.info.default_min_score
             if body.retrieval_min_score is None else body.retrieval_min_score
         ),
         "metrics": {
@@ -2057,6 +2253,13 @@ async def compare_retrieval_evaluations(
         raise HTTPException(status_code=400, detail="Evaluation runs must use the same evaluation mode")
     if current.get("answer_quality") and current.get("judge_model") != baseline.get("judge_model"):
         raise HTTPException(status_code=400, detail="Evaluation runs must use the same judge model")
+    warnings = []
+    # Runs saved before pipelines existed were all produced by the Atlas pipeline.
+    if (current.get("pipeline") or DEFAULT_PIPELINE_ID) != (baseline.get("pipeline") or DEFAULT_PIPELINE_ID):
+        warnings.append({
+            "code": "pipeline_mismatch",
+            "message": "Runs used different RAG pipelines; scores and latencies are not directly comparable",
+        })
     current_metrics = current["metrics"]
     baseline_metrics = baseline["metrics"]
     metric_names = [
@@ -2094,6 +2297,9 @@ async def compare_retrieval_evaluations(
         "baseline_run_name": baseline["run_name"],
         "baseline_rerank_enabled": baseline["rerank_enabled"],
         "baseline_hybrid_enabled": baseline["hybrid_enabled"],
+        "pipeline": current.get("pipeline"),
+        "baseline_pipeline": baseline.get("pipeline"),
+        "warnings": warnings,
         "metrics": comparison_metrics,
     }
 
@@ -2231,8 +2437,7 @@ async def chat_completions(
     x_tenant_id: str | None = Header(default=None),
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> Response:
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
@@ -2244,25 +2449,28 @@ async def chat_completions(
                         "query_chars": len(query), "upstream_timeout_seconds": settings.upstream_timeout_seconds})
     sources: list[dict[str, Any]] = []
     tenant_id = get_tenant_id(x_tenant_id, settings, allowed_tenants)
+    pipeline = _resolve_pipeline(pipelines, tenant_id, _requested_pipeline(body.get("pipeline")))
+    diagnostics.update({"pipeline": pipeline.id, "pipeline_type": pipeline.info.type})
     if query:
         top_k = _requested_top_k(body.get("top_k"), settings.retrieval_top_k)
         rerank_enabled = _requested_rerank_enabled(body.get("rerank_enabled"))
         hybrid_enabled = _requested_hybrid_enabled(body.get("hybrid_enabled"))
-        diagnostics["retrieval_options"] = _retrieval_diagnostics(body, settings)
+        diagnostics["retrieval_options"] = _retrieval_diagnostics(body, settings, pipeline)
         try:
             async with request_stage(request.scope, "retrieval"):
-                sources = await retrieve_context(
+                sources = await retrieve_sources(
+                    pipeline,
                     query,
                     tenant_id,
                     settings,
-                    embedder,
-                    store,
                     top_k,
                     rerank_enabled,
                     hybrid_enabled,
                     overrides.retrieval_num_candidates,
                     overrides.retrieval_min_score,
                 )
+        except PipelineCapabilityError as error:
+            raise _pipeline_http_error(error) from error
         except (httpx.HTTPError, RuntimeError, PyMongoError) as error:
             raise HTTPException(status_code=502, detail=f"Retrieval failed: {error}") from error
 
@@ -2282,7 +2490,7 @@ async def chat_completions(
         return StreamingResponse(
             _stream_completion(
                 request.app.state.http, endpoint, payload, sources, request.scope,
-                tenant_id=tenant_id,
+                tenant_id=tenant_id, pipeline_id=pipeline.id,
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -2315,6 +2523,7 @@ async def chat_completions(
         )
     _completion_diagnostics(diagnostics, result)
     result["model"] = body.get("model", settings.public_model_name)
+    result["rag_pipeline"] = pipeline.id
     result["sources"] = [
         {
             "citation": f"S{index}",
@@ -2338,8 +2547,7 @@ async def ollama_compatible_chat(
     x_tenant_id: str | None = Header(default=None),
     allowed_tenants: list[str] | None = Depends(require_tool_api_key),
     settings: Settings = Depends(get_settings),
-    store: AtlasStore = Depends(get_store),
-    embedder: VoyageEmbedder = Depends(get_embedder),
+    pipelines: PipelineRouter = Depends(get_pipelines),
 ) -> Response:
     chat_body = _ollama_chat_body(body)
     if not isinstance(chat_body["messages"], list) or not chat_body["messages"]:
@@ -2350,8 +2558,7 @@ async def ollama_compatible_chat(
         x_tenant_id,
         allowed_tenants,
         settings,
-        store,
-        embedder,
+        pipelines,
     )
     if isinstance(response, StreamingResponse):
         return StreamingResponse(
@@ -2371,10 +2578,12 @@ async def _stream_completion(
     scope: Scope | None = None,
     *,
     tenant_id: str = "",
+    pipeline_id: str | None = None,
 ) -> AsyncIterator[bytes]:
     source_event = {
         "id": "rag-sources",
         "object": "chat.completion.chunk",
+        "rag_pipeline": pipeline_id,
         "choices": [
             {
                 "index": 0,

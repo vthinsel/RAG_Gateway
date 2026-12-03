@@ -3,6 +3,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+PIPELINE_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,63}$"
+
 
 class IngestDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -11,12 +13,14 @@ class IngestDocument(BaseModel):
     tenant_id: str = Field(default="default", min_length=1, max_length=256)
     text: str = Field(min_length=1)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    pipeline: str | None = Field(default=None, pattern=PIPELINE_PATTERN)
 
 
 class IngestResult(BaseModel):
     document_id: str
     tenant_id: str
     chunks_upserted: int
+    pipeline: str | None = None
 
 
 class DocumentLoaderRequest(BaseModel):
@@ -28,6 +32,7 @@ class DocumentLoaderRequest(BaseModel):
     include_extensions: list[str] | None = None
     exclude_extensions: list[str] = Field(default_factory=list)
     model: str | None = Field(default=None, min_length=1, max_length=256)
+    pipeline: str | None = Field(default=None, pattern=PIPELINE_PATTERN)
 
 
 class OllamaModelRequest(BaseModel):
@@ -122,6 +127,7 @@ class RetrievalEvaluationRequest(RequestOverrides):
     rerank_enabled: bool | None = None
     hybrid_enabled: bool | None = None
     answer_quality: bool = False
+    pipeline: str | None = Field(default=None, pattern=PIPELINE_PATTERN)
 
     @model_validator(mode="after")
     def validate_answer_quality(self) -> "RetrievalEvaluationRequest":

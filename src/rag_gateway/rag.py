@@ -6,9 +6,10 @@ from starlette.concurrency import run_in_threadpool
 
 from rag_gateway.config import Settings
 from rag_gateway.observability import processing_stage
-from rag_gateway.store import AtlasStore
+from rag_gateway.pipelines.atlas.store import AtlasStore
+from rag_gateway.pipelines.base import RagPipeline
+from rag_gateway.pipelines.embedders.voyage import VoyageEmbedder
 from rag_gateway.telemetry import usage_tenant
-from rag_gateway.voyage import VoyageEmbedder
 
 _EVIDENCE_FENCE = re.compile(r"</?retrieved_evidence[^>]*>", re.IGNORECASE)
 _FAKE_CITATION = re.compile(r"\[S\d+\]")
@@ -17,6 +18,33 @@ _FAKE_CITATION = re.compile(r"\[S\d+\]")
 def _sanitize_evidence(text: str) -> str:
     text = _EVIDENCE_FENCE.sub("[removed]", text)
     return _FAKE_CITATION.sub("[citation removed]", text)
+
+
+async def retrieve_sources(
+    pipeline: RagPipeline,
+    query: str,
+    tenant_id: str,
+    settings: Settings,
+    top_k: int | None = None,
+    rerank_enabled: bool | None = None,
+    hybrid_enabled: bool | None = None,
+    retrieval_num_candidates: int | None = None,
+    retrieval_min_score: float | None = None,
+) -> list[dict[str, Any]]:
+    """Retrieve evidence through a RAG pipeline, rejecting explicitly unsupported features."""
+    rerank, hybrid = pipeline.resolve_options(
+        rerank_enabled, hybrid_enabled,
+        settings.retrieval_rerank_enabled, settings.retrieval_hybrid_enabled,
+    )
+    return await pipeline.retrieve(
+        tenant_id,
+        query,
+        top_k if top_k is not None else settings.retrieval_top_k,
+        rerank_enabled=rerank,
+        hybrid_enabled=hybrid,
+        retrieval_num_candidates=retrieval_num_candidates,
+        retrieval_min_score=retrieval_min_score,
+    )
 
 
 async def retrieve_context(

@@ -19,6 +19,7 @@ import httpx
 from pymongo.errors import PyMongoError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from rag_gateway.pipelines.base import PipelineError
 from rag_gateway.telemetry import (
     correlate_request,
     finish_request_span,
@@ -327,6 +328,10 @@ def record_request_error(scope: Scope, error: Exception, status: int) -> None:
         failure["category"] = "upstream_connection_error"
     elif isinstance(cause, PyMongoError):
         failure["category"] = "mongodb_error"
+    elif type(cause).__module__.startswith("qdrant_client"):
+        failure["category"] = "qdrant_error"
+    elif isinstance(cause, PipelineError):
+        failure["category"] = "pipeline_error"
     else:
         failure["category"] = "request_error"
     if isinstance(cause, httpx.HTTPError):

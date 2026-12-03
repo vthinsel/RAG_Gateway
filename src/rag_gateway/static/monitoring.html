@@ -183,7 +183,9 @@
       const has = key => Number.isFinite(timings[key]) || active.name === key;
       const duration = key => Math.max(0, Number(timings[key]) || 0)
         + (active.name === key ? Math.max(0, Number(active.elapsed_ms) || 0) : 0);
-      const fineRetrieval = ["embedding", "atlas_vector", "atlas_vector_rerank", "atlas_lexical", "atlas_hybrid_rerank"].some(has);
+      const qdrant = ["qdrant_vector", "qdrant_hybrid", "rerank"].some(has)
+        || String(info.pipeline_type || "") === "qdrant";
+      const fineRetrieval = ["embedding", "atlas_vector", "atlas_vector_rerank", "atlas_lexical", "atlas_hybrid_rerank", "qdrant_vector", "qdrant_hybrid", "rerank"].some(has);
       const ollamaKey = ["ollama_stream", "ollama", "ollama_admin"].find(has) || (info.stream ? "ollama_stream" : "ollama");
       if (!fineRetrieval && !has("retrieval") && !has(ollamaKey)) return null;
       const rows = [];
@@ -196,7 +198,13 @@
         || (options.rerank_enabled === true && options.hybrid_enabled === true);
       const bundledRerank = has("atlas_vector_rerank")
         || (options.rerank_enabled === true && !hybridRerank);
-      if (fineRetrieval) {
+      if (fineRetrieval && qdrant) {
+        add("embedding", "Embedding (Ollama)", "#087f8c");
+        const hybrid = has("qdrant_hybrid") || (options.hybrid_enabled === true && !has("qdrant_vector"));
+        add(hybrid ? "qdrant_hybrid" : "qdrant_vector",
+          hybrid ? "Qdrant hybrid search" : "Qdrant vector search", "#3969b0");
+        add("rerank", "Reranking", "#b36a1c", options.rerank_enabled === true ? pending : "Not enabled");
+      } else if (fineRetrieval) {
         add("embedding", "Embedding", "#087f8c");
         add(bundledRerank ? "atlas_vector_rerank" : "atlas_vector",
           bundledRerank ? "Vector + rerank" : "Atlas vector search", "#3969b0");
@@ -317,6 +325,7 @@
         const content = document.createElement("pre");
         const info = item.details || {};
         const facts = [info.stage || "Request"];
+        if (info.pipeline) facts.push(`pipeline ${info.pipeline}`);
         if (info.model) facts.push(info.model);
         if (info.source_count != null) facts.push(`${info.source_count} sources`);
         if (info.tokens?.total_tokens != null) facts.push(`${info.tokens.total_tokens} tokens`);

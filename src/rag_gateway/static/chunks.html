@@ -66,13 +66,18 @@
           <label for="token">Gateway bearer token</label>
           <input id="token" type="password" autocomplete="off" placeholder="Token authorized for the tenants you manage">
         </div>
+        <div class="field">
+          <label for="pipeline">RAG pipeline</label>
+          <select id="pipeline" disabled><option value="">Load tenants first</option></select>
+        </div>
         <button id="load-tenants" type="button">Load tenants</button>
       </div>
+      <p id="pipeline-info" class="pipeline-info" hidden></p>
       <p class="muted">Tenant-scoped API keys only show and manage tenants in their allowlist. The token is held in this page only.</p>
       <p id="message" role="status" aria-live="polite"></p>
     </section>
     <section>
-      <h2>Tenant statistics</h2>
+      <h2 id="tenants-title">Tenant statistics</h2>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Tenant ID</th><th>Documents</th><th>Chunks</th><th></th></tr></thead>
@@ -96,8 +101,30 @@
     </section>
     <p class="muted"><a href="/">Back to gateway dashboard</a></p>
   </main>
+  <script src="/static/pipelines.js"></script>
   <script>
     const tokenInput = document.querySelector("#token");
+    const pipelineSelect = document.querySelector("#pipeline");
+    let pipelineCatalog = null;
+
+    function pipelineQuery(prefix = "&") {
+      return pipelineSelect.value ? `${prefix}pipeline=${encodeURIComponent(pipelineSelect.value)}` : "";
+    }
+
+    async function loadPipelines() {
+      if (pipelineCatalog) return;
+      pipelineCatalog = await api("/v1/pipelines");
+      RagPipelines.fill(pipelineSelect, pipelineCatalog, { automaticLabel: "" });
+      pipelineSelect.value = pipelineCatalog.default;
+      pipelineSelect.disabled = pipelineCatalog.pipelines.length < 2;
+      showPipeline();
+    }
+
+    function showPipeline() {
+      const info = RagPipelines.find(pipelineCatalog, pipelineSelect.value);
+      RagPipelines.render(document.querySelector("#pipeline-info"), info, { prefix: "Browsing" });
+      document.querySelector("#tenants-title").textContent = info ? `Tenant statistics — ${info.id}` : "Tenant statistics";
+    }
     const message = document.querySelector("#message");
     const tenantBody = document.querySelector("#tenants");
     const documentBody = document.querySelector("#documents");
@@ -171,7 +198,8 @@
       showMessage("Loading tenant statistics...");
       document.querySelector("#load-tenants").disabled = true;
       try {
-        const data = await api("/v1/chunks/tenants");
+        await loadPipelines();
+        const data = await api(`/v1/chunks/tenants${pipelineQuery("?")}`);
         tenantStats = data.tenants;
         renderTenants();
         showMessage(`${tenantStats.length} tenant(s) found.`);
@@ -192,9 +220,9 @@
     async function loadDocuments(tenantId, announce = true) {
       if (announce) showMessage(`Loading documents for ${tenantId}...`);
       try {
-        const data = await api(`/v1/chunks/documents?tenant_id=${encodeURIComponent(tenantId)}`);
+        const data = await api(`/v1/chunks/documents?tenant_id=${encodeURIComponent(tenantId)}${pipelineQuery()}`);
         activeTenant = data.tenant_id;
-        document.querySelector("#documents-title").textContent = `Documents in tenant: ${activeTenant}`;
+        document.querySelector("#documents-title").textContent = `Documents in tenant: ${activeTenant} (${data.pipeline})`;
         documentBody.replaceChildren();
         if (!data.documents.length) {
           const row = documentBody.insertRow();
@@ -227,11 +255,11 @@
     }
 
     async function deleteDocument(documentId) {
-      if (!confirm(`Delete all chunks for this source document?\n\nTenant: ${activeTenant}\nDocument: ${documentId}`)) return;
+      if (!confirm(`Delete all chunks for this source document?\n\nPipeline: ${pipelineSelect.value}\nTenant: ${activeTenant}\nDocument: ${documentId}`)) return;
       showMessage(`Deleting ${documentId}...`);
       try {
         const result = await api(
-          `/v1/chunks/documents/${encodeURIComponent(documentId)}?tenant_id=${encodeURIComponent(activeTenant)}`,
+          `/v1/chunks/documents/${encodeURIComponent(documentId)}?tenant_id=${encodeURIComponent(activeTenant)}${pipelineQuery()}`,
           { method: "DELETE" }
         );
         showMessage(`Deleted ${result.deleted_chunks} chunk(s) from ${documentId}.`);
@@ -244,7 +272,7 @@
     document.querySelector("#delete-tenant").addEventListener("click", async () => {
       if (!activeTenant) return;
       const confirmation = prompt(
-        `This permanently deletes every document and chunk for tenant "${activeTenant}". Type the tenant ID to confirm.`
+        `This permanently deletes every document and chunk for tenant "${activeTenant}" in the ${pipelineSelect.value} pipeline. Type the tenant ID to confirm.`
       );
       if (confirmation !== activeTenant) {
         if (confirmation !== null) showMessage("Tenant ID did not match; nothing was deleted.", true);
@@ -253,7 +281,7 @@
       showMessage(`Deleting all chunks for tenant ${activeTenant}...`);
       try {
         const result = await api(
-          `/v1/chunks/tenant?tenant_id=${encodeURIComponent(activeTenant)}`,
+          `/v1/chunks/tenant?tenant_id=${encodeURIComponent(activeTenant)}${pipelineQuery()}`,
           { method: "DELETE" }
         );
         activeTenant = null;
@@ -267,6 +295,12 @@
     });
 
     document.querySelector("#load-tenants").addEventListener("click", loadTenants);
+    tokenInput.addEventListener("change", () => { pipelineCatalog = null; });
+    pipelineSelect.addEventListener("change", () => {
+      activeTenant = null;
+      showPipeline();
+      loadTenants();
+    });
   </script>
 </body>
 </html>

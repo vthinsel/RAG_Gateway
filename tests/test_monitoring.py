@@ -181,7 +181,7 @@ async def test_chat_monitoring_records_processing_and_errors_without_content(
     monkeypatch.setitem(main.app.dependency_overrides, main.get_store, lambda: object())
     monkeypatch.setitem(main.app.dependency_overrides, main.get_embedder, lambda: object())
     monkeypatch.setattr(main, "OllamaDocumentParser", FakeParser)
-    monkeypatch.setattr(main, "retrieve_context", retrieve)
+    monkeypatch.setattr(main, "retrieve_sources", retrieve)
     request_id = f"processing-{kind}"
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
         async with main.lifespan(main.app):
@@ -397,11 +397,16 @@ async def test_batch_evaluation_retains_individual_query_timings(tmp_path: Path,
 
     @application.post("/v1/evaluations/retrieval")
     async def evaluate(request: Request) -> dict[str, Any]:
+        embedder = Embedder()
         return await main.evaluate_retrieval(
             RetrievalEvaluationRequest(cases=[
                 {"query": "private-question-one", "expected_document_ids": ["doc"]},
                 {"query": "private-question-two", "expected_document_ids": ["doc"]},
-            ]), request, None, settings, Store(), Embedder(),
+            ]), request, None, settings, main.PipelineRouter(
+                settings, lambda pipeline_id, definition: main.AtlasPipeline(
+                    pipeline_id, definition, settings, Store(), embedder,
+                ),
+            ),
         )
 
     async with httpx.AsyncClient(

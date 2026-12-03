@@ -1,10 +1,48 @@
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+DEFAULT_PIPELINE_ID = "atlas"
+_PIPELINE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+
+class PipelineDefinition(BaseModel):
+    """One named RAG pipeline. Unset fields inherit the flat settings of the same backend."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    type: Literal["atlas", "qdrant"]
+    label: str = Field(default="", max_length=128)
+    qdrant_url: str | None = None
+    qdrant_collection: str | None = Field(default=None, min_length=1, max_length=255)
+    embedding_model: str | None = Field(default=None, min_length=1)
+    embedding_dimensions: int | None = Field(default=None, ge=1)
+    embedding_query_prefix: str | None = None
+    embedding_document_prefix: str | None = None
+    retrieval_min_score: float | None = Field(default=None, ge=-1.0, le=1.0)
+    rerank_model: str | None = None
+
+    @model_validator(mode="after")
+    def validate_backend_fields(self) -> "PipelineDefinition":
+        if self.type == "atlas":
+            qdrant_only = (
+                "qdrant_url", "qdrant_collection", "embedding_model", "embedding_dimensions",
+                "embedding_query_prefix", "embedding_document_prefix", "retrieval_min_score",
+                "rerank_model",
+            )
+            configured = [name for name in qdrant_only if getattr(self, name) is not None]
+            if configured:
+                raise ValueError(
+                    "Atlas pipelines use the MONGODB_*, ATLAS_* and VOYAGE_* settings; "
+                    f"remove {', '.join(configured)}"
+                )
+        return self
 
 
 class ModelPricing(BaseModel):
@@ -76,6 +114,52 @@ class Settings(BaseSettings):
     otel_exporter_otlp_traces_endpoint: str = "http://localhost:4318/v1/traces"
     otel_traces_sample_ratio: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False)
     model_pricing: dict[str, ModelPricing] = Field(default_factory=dict)
+    rag_pipelines: dict[str, PipelineDefinition] = Field(default_factory=dict)
+    default_rag_pipeline: str = ""
+    tenant_pipelines: dict[str, str] = Field(default_factory=dict)
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_api_key: str = ""
+    qdrant_collection: str = Field(default="rag_chunks", min_length=1, max_length=255)
+    qdrant_auto_create: bool = True
+    qdrant_retrieval_min_score: float = Field(default=0.4, ge=-1.0, le=1.0)
+    qdrant_rerank_model: str = ""
+    ollama_embedding_base_url: str = ""
+    ollama_embedding_model: str = Field(default="bge-m3", min_length=1)
+    ollama_embedding_dimensions: int = Field(default=1024, ge=1)
+    ollama_embedding_query_prefix: str = ""
+    ollama_embedding_document_prefix: str = ""
+
+    @property
+    def effective_rag_pipelines(self) -> dict[str, PipelineDefinition]:
+        return self.rag_pipelines or {DEFAULT_PIPELINE_ID: PipelineDefinition(type="atlas")}
+
+    @property
+    def effective_default_rag_pipeline(self) -> str:
+        return self.default_rag_pipeline or next(iter(self.effective_rag_pipelines))
+
+    @property
+    def ollama_embedding_api_base_url(self) -> str:
+        base = (self.ollama_embedding_base_url or self.ollama_base_url).strip().rstrip("/")
+        return base.removesuffix("/v1")
+
+    @model_validator(mode="after")
+    def validate_pipelines(self) -> "Settings":
+        pipelines = self.effective_rag_pipelines
+        for pipeline_id in pipelines:
+            if not _PIPELINE_ID.fullmatch(pipeline_id):
+                raise ValueError(
+                    "RAG_PIPELINES identifiers must use lowercase letters, digits, '-' or '_'"
+                )
+        if sum(definition.type == "atlas" for definition in pipelines.values()) > 1:
+            raise ValueError("RAG_PIPELINES may define at most one Atlas pipeline")
+        if self.default_rag_pipeline and self.default_rag_pipeline not in pipelines:
+            raise ValueError(
+                f"DEFAULT_RAG_PIPELINE {self.default_rag_pipeline!r} is not defined in RAG_PIPELINES"
+            )
+        unknown = sorted({value for value in self.tenant_pipelines.values() if value not in pipelines})
+        if unknown:
+            raise ValueError(f"TENANT_PIPELINES references undefined pipelines: {', '.join(unknown)}")
+        return self
 
     @field_validator("otel_exporter_otlp_traces_endpoint")
     @classmethod
