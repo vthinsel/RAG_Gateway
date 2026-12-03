@@ -419,7 +419,7 @@ The authenticated settings editor is available at `/tools/environment`. Enter th
 | `QDRANT_URL` / `QDRANT_API_KEY` | `http://localhost:6333` / empty | Qdrant endpoint and optional key |
 | `QDRANT_COLLECTION` | `rag_chunks` | Qdrant collection; `QDRANT_AUTO_CREATE` (default `true`) creates it |
 | `QDRANT_RETRIEVAL_MIN_SCORE` | `0.4` | Minimum dense score for Qdrant pipelines |
-| `QDRANT_RERANK_MODEL` | empty | Optional local fastembed cross-encoder (`.[rerank]` extra) |
+| `QDRANT_RERANK_MODEL` | empty | FastEmbed cross-encoder model name. Runs on the gateway CPU independently of Ollama. The default Docker image includes the `rerank` extra and downloads the model on first use. Leave empty to disable. |
 | `OLLAMA_EMBEDDING_MODEL` | `bge-m3` | Ollama embedding model for Qdrant pipelines |
 | `OLLAMA_EMBEDDING_DIMENSIONS` | `1024` | Must match the model and the Qdrant collection |
 | `OLLAMA_EMBEDDING_BASE_URL` | empty | Ollama URL for embeddings; blank reuses `OLLAMA_BASE_URL` |
