@@ -2,19 +2,43 @@
 
 > **Project status:** Atlas RAG Gateway is an independent personal project. It is not affiliated with, sponsored by, or endorsed by MongoDB, Inc.
 
-A local-first Retrieval-Augmented Generation (RAG) service for local agents and chat UIs. It embeds document chunks and user questions with the configured model through MongoDB's AI Models API, retrieves matching chunks from MongoDB Atlas Vector Search, optionally fuses them with Atlas Search text results, and sends the augmented conversation to a model served by local Ollama.
+A local-first Retrieval-Augmented Generation (RAG) service for local agents and chat UIs. It indexes document chunks and answers questions through pluggable RAG pipelines, then sends the augmented conversation to a model served by local Ollama. Two pipeline types are available and can run side by side:
+
+- **Atlas** (default): embeddings through MongoDB's AI Models API (Voyage), MongoDB Atlas Vector Search, optional Atlas Search hybrid retrieval, and optional Atlas Native Reranking.
+- **Qdrant** (fully local): embeddings from an Ollama model, Qdrant dense search, optional BM25 sparse hybrid retrieval, and optional reranking with an Ollama-hosted reranker model.
 
 ![landingpage](docs/pics/01-RAG-gateway-landingpage.png)
 
-The project is built around a practical balance: keep answer generation on infrastructure you control, use a capable embedding model to find relevant knowledge, and connect existing clients such as Open WebUI and Hermes through familiar APIs. This can reduce dependence on hosted generation and make answers more grounded in your own documents, while keeping the embedding and vector-storage services managed. It is not a zero-cost or fully private stack; review the data boundary and ongoing service costs before use.
+The project is built around a practical balance: keep answer generation on infrastructure you control, use a capable embedding model to find relevant knowledge, and connect existing clients such as Open WebUI and Hermes through familiar APIs. This can reduce dependence on hosted generation and make answers more grounded in your own documents. The Atlas pipeline keeps embedding and vector storage managed; it is not a zero-cost or fully private stack, so review the data boundary and ongoing service costs before use. The Qdrant pipeline keeps everything on your own hosts, at the cost of operating Qdrant and running embedding and reranking models on Ollama.
 
-Read the [story behind the project](docs/project-story.md), the [beginner's guide in English](docs/beginner-guide-rag-gateway.md), or the [guide en français](docs/guide-debutant-rag-gateway.md) for the architecture, workflows, and user-facing tools.
+Read the [story behind the project](docs/project-story.md), the [beginner's guide in English](docs/beginner-guide-rag-gateway.md), or the [guide en français](docs/guide-debutant-rag-gateway.md) for the architecture, workflows, and user-facing tools. Pipeline internals are described in [Atlas data flow](docs/atlas-data-flow.md) and [Qdrant data flow](docs/qdrant-data-flow.md).
 
-> **Pipelines:** besides the Atlas pipeline described below, an open Ollama-embeddings + Qdrant pipeline is available; see [RAG Pipelines](#rag-pipelines).
-
-> **Data boundary:** this is not a fully on-premises stack. Document text and query text are sent to the configured MongoDB AI model endpoint for embedding; if reranking is enabled, query text and candidate chunk text are also processed by MongoDB's Native Reranking service. Hybrid search sends query text to Atlas Search; chunks, metadata, and vectors are stored in MongoDB Atlas. Chat generation stays on your Ollama host. Check your organization's data classification, MongoDB AI model terms, Atlas region, retention, and network policy before ingesting real data.
+> **Data boundary:** the Atlas pipeline is not a fully on-premises stack. Document text and query text are sent to the configured MongoDB AI model endpoint for embedding; if reranking is enabled, query text and candidate chunk text are also processed by MongoDB's Native Reranking service. Hybrid search sends query text to Atlas Search; chunks, metadata, and vectors are stored in MongoDB Atlas. The Qdrant pipeline sends text only to your Ollama and Qdrant hosts. Chat generation always stays on your Ollama host. Check your organization's data classification, MongoDB AI model terms, Atlas region, retention, and network policy before ingesting real data into an Atlas pipeline.
 
 ## Architecture
+
+```mermaid
+flowchart LR
+    Clients[Open WebUI / Hermes / web tools] --> API[Gateway API<br/>FastAPI]
+    API --> Router{Pipeline router<br/>request > tenant > default}
+    subgraph Atlas[Atlas pipeline - managed]
+        Voyage[MongoDB AI Models API<br/>Voyage embeddings] --> AVS[Atlas Vector Search]
+        AS[Atlas Search<br/>optional hybrid] -.RRF.-> AVS
+        AVS --> AR[Atlas Native Reranking<br/>optional]
+    end
+    subgraph Local[Qdrant pipeline - local]
+        OE[Ollama embeddings] --> QD[Qdrant dense]
+        BM[Qdrant BM25 sparse<br/>optional hybrid] -.RRF.-> QD
+        QD --> OR[Ollama reranker<br/>optional]
+    end
+    Router --> Voyage
+    Router --> OE
+    AR --> Chat[Ollama chat model]
+    OR --> Chat
+    Chat --> Answer[Grounded answer with citations]
+```
+
+The welcome page (`/`) renders the same view live, with one band per configured pipeline and each component colored by its current health.
 
 Editable diagrams.net sources:
 
@@ -27,17 +51,20 @@ Open either file with [diagrams.net](https://app.diagrams.net/) or a VS Code Dra
 
 | Component | Role | Where it runs |
 | --- | --- | --- |
-| Python 3.11+ / FastAPI | Ingestion, retrieval, OpenAI-compatible chat endpoint | Your workstation or on-prem host |
-| MongoDB AI Models API | Shared embedding model for documents and queries | MongoDB AI model endpoint |
-| MongoDB Atlas Vector Search and Atlas Search | Chunks, metadata, vectors, filtered semantic and optional lexical search | MongoDB Atlas |
-| Ollama | Local chat completion model | Already-running local/on-prem service |
+| Python 3.11+ / FastAPI | Ingestion, pipeline routing, retrieval, OpenAI-compatible chat endpoint | Your workstation or on-prem host |
+| MongoDB AI Models API | Atlas pipeline: shared embedding model for documents and queries | MongoDB AI model endpoint |
+| MongoDB Atlas Vector Search and Atlas Search | Atlas pipeline: chunks, metadata, vectors, filtered semantic and optional lexical search, optional native reranking | MongoDB Atlas |
+| Qdrant | Qdrant pipeline: chunks, dense and BM25 sparse vectors, tenant-filtered search | Your local/on-prem host |
+| Ollama | Chat completion and document OCR; for Qdrant pipelines also embeddings and reranking | Already-running local/on-prem service |
 | Open WebUI / Hermes | User and agent clients | Your local environment |
 
-The default embedding model is `voyage-4`, requested through MongoDB's AI Models API, with 1024 dimensions. Verify model availability and dimensions for your MongoDB AI endpoint before creating the index. The model, `EMBEDDING_DIMENSIONS`, and Atlas index must agree exactly. Do not silently change only one of them.
+For the Atlas pipeline, the default embedding model is `voyage-4`, requested through MongoDB's AI Models API, with 1024 dimensions. Verify model availability and dimensions for your MongoDB AI endpoint before creating the index. The model, `EMBEDDING_DIMENSIONS`, and Atlas index must agree exactly. Do not silently change only one of them. For Qdrant pipelines, the same rule applies to `OLLAMA_EMBEDDING_MODEL`, `OLLAMA_EMBEDDING_DIMENSIONS`, and the Qdrant collection size.
 
-The basic ingester handles UTF-8 `.txt` and `.md` files. An optional document loader adds recursive directory scanning, pre-ingestion extracted-text previews, and support for common document and image formats, using the configured Ollama OCR model for PDF pages and images. Retrieval considers the latest three user turns and uses Atlas vector search filtered by tenant and by the configured embedding model. Optional hybrid search adds tenant-filtered Atlas Search text results and combines both ranked lists with reciprocal-rank fusion; it is disabled by default and requires the `rag_chunks_text` Atlas Search index. Set `RETRIEVAL_HYBRID_ENABLED=true` or send `hybrid_enabled: true` per request. Optional Atlas Native Reranking reorders vector candidates (or the fused candidate pool when hybrid search is enabled) and requires MongoDB 9.0+ and Native Reranking enabled in Atlas project settings. Reranking sends the query and candidate text to MongoDB's reranking service; review its current terms and data boundary. The evaluation workbench measures retrieval and can optionally use Ollama to assess generated answers and citations against reference answers and retrieved evidence. Embedding requests to the configured MongoDB AI model endpoint use item and estimated-token batching with retries for transient errors. Scheduled sync and document-level ACL filtering remain later phases.
+The basic ingester handles UTF-8 `.txt` and `.md` files. An optional document loader adds recursive directory scanning, pre-ingestion extracted-text previews, and support for common document and image formats, using the configured Ollama OCR model for PDF pages and images. Chunking is section-aware and keeps heading context. Retrieval considers the latest three user turns and uses vector search filtered by tenant and by the configured embedding model in the selected pipeline. Optional hybrid search adds tenant-filtered lexical results (Atlas Search, or Qdrant BM25 sparse vectors) and combines both ranked lists with reciprocal-rank fusion; it is disabled by default. For Atlas it requires the `rag_chunks_text` Atlas Search index. Set `RETRIEVAL_HYBRID_ENABLED=true` or send `hybrid_enabled: true` per request. Optional reranking reorders the candidates (or the fused pool when hybrid search is enabled): Atlas pipelines use Atlas Native Reranking, which requires MongoDB 9.0+ and Native Reranking enabled in Atlas project settings and sends the query and candidate text to MongoDB; Qdrant pipelines use the Ollama reranker set by `QDRANT_RERANK_MODEL`. The evaluation workbench measures retrieval per pipeline and can optionally use Ollama to assess generated answers and citations against reference answers and retrieved evidence. Embedding requests use item and estimated-token batching with retries for transient errors. Scheduled sync and document-level ACL filtering remain later phases.
 
 ## Build Plan
+
+The plan below describes the Atlas pipeline. For a fully local deployment, skip steps 2, 3 and 5: run Qdrant, pull an embedding model (and optionally a reranker) in Ollama, and define a `qdrant` pipeline in `RAG_PIPELINES` (see [RAG Pipelines](#rag-pipelines)).
 
 1. **Agree on the data boundary.** Identify allowed source folders and data classifications. Decide whether MongoDB AI models may receive source text and questions, which Atlas region is acceptable, and who can call the gateway. If policy requires all text to stay on-prem, replace the hosted embedding service before ingesting anything; Atlas and its AI model endpoint are cloud services in this design.
 2. **Prepare Atlas.** Create or select a cluster in the intended region. Create a database user scoped to read/write on the gateway database, allow only the gateway's egress IP in Atlas Network Access, and use the Atlas-provided SRV connection string. Avoid broad `0.0.0.0/0` access for normal use.
@@ -56,8 +83,8 @@ For tenant-scoped API keys, set `API_KEY_REGISTRY` to a JSON object mapping each
 
 - Python 3.11 or newer, and Git. The included Conda environment uses Python 3.12.
 - A running Ollama service and a model already pulled (`ollama list`). Set `OLLAMA_MODEL` to the exact installed model tag.
-- A MongoDB Atlas cluster with Vector Search available, a database user, and a network rule for the gateway host.
-- A MongoDB AI Models API key.
+- For the Atlas pipeline: a MongoDB Atlas cluster with Vector Search available, a database user, a network rule for the gateway host, and a MongoDB AI Models API key.
+- For a Qdrant pipeline: a reachable Qdrant server, an Ollama embedding model (for example `bge-m3`), and optionally an Ollama reranker model (for example `dengcao/Qwen3-Reranker-0.6B:Q8_0`, Ollama 0.12.11+).
 - Docker Engine and the Compose plugin only if using the optional container deployment.
 
 ## Install from source
@@ -393,9 +420,28 @@ Use the same tenant ID at ingestion and query time. `X-Tenant-ID` selects retrie
 The gateway supports pluggable pipelines covering indexing through retrieval:
 
 - **Atlas** (default): Voyage embeddings through the MongoDB AI API, Atlas Vector Search, optional Atlas Search hybrid and `$rerank`.
-- **Qdrant (open)**: embeddings from Ollama (`bge-m3` by default), Qdrant dense search, optional BM25 sparse hybrid search, and optional local fastembed reranking. No cloud service is involved. Install with `pip install ".[qdrant]"` (add `.[rerank]` for reranking), and set `OLLAMA_EMBEDDING_DIMENSIONS` to the model's output size.
+- **Qdrant (open)**: embeddings from Ollama (`bge-m3` by default), Qdrant dense search, optional BM25 sparse hybrid search, and optional reranking with an Ollama-hosted reranker model. No cloud service is involved. Install with `pip install ".[qdrant]"`, and set `OLLAMA_EMBEDDING_DIMENSIONS` to the model's output size.
 
-Define pipelines with `RAG_PIPELINES`, for example `{"atlas":{"type":"atlas"},"open":{"type":"qdrant"}}`. A pipeline is chosen per request by the optional `pipeline` field (ingest, retrieve, chat and evaluation bodies), otherwise by `TENANT_PIPELINES`, otherwise by `DEFAULT_RAG_PIPELINE`. Pipelines have separate stores, so a document must be ingested into the pipeline that will serve it; the web tools show the pipeline in use. Without `RAG_PIPELINES`, behavior is unchanged from the Atlas-only gateway.
+Define pipelines with `RAG_PIPELINES`, for example `{"atlas":{"type":"atlas"},"open":{"type":"qdrant"}}`. A pipeline is chosen per request by the optional `pipeline` field (ingest, retrieve, chat and evaluation bodies, and the document-loader and chunk tools), otherwise by `TENANT_PIPELINES`, otherwise by `DEFAULT_RAG_PIPELINE`. Pipelines have separate stores, so a document must be ingested into the pipeline that will serve it; the web tools show the pipeline in use. Without `RAG_PIPELINES`, behavior is unchanged from the Atlas-only gateway.
+
+At most one Atlas pipeline can be defined; any number of Qdrant pipelines can be, each overriding the flat `QDRANT_*` / `OLLAMA_EMBEDDING_*` settings with optional `label`, `qdrant_url`, `qdrant_collection`, `embedding_model`, `embedding_dimensions`, `embedding_query_prefix`, `embedding_document_prefix`, `retrieval_min_score` and `rerank_model` fields:
+
+```json
+{"atlas":{"type":"atlas"},
+ "local":{"type":"qdrant","label":"bge-m3 + Qwen3 rerank","rerank_model":"dengcao/Qwen3-Reranker-0.6B:Q8_0"},
+ "nomic":{"type":"qdrant","qdrant_collection":"rag_nomic","embedding_model":"nomic-embed-text","embedding_dimensions":768,"embedding_query_prefix":"search_query: ","embedding_document_prefix":"search_document: "}}
+```
+
+| | Atlas | Qdrant |
+| --- | --- | --- |
+| Embeddings | Voyage via MongoDB AI Models API | Ollama `/api/embed` |
+| Vector search | Atlas Vector Search | Qdrant dense vectors (cosine) |
+| Hybrid | Atlas Search + RRF | Qdrant BM25 sparse vectors + RRF |
+| Reranking | Atlas Native Reranking (`RETRIEVAL_RERANK_MODEL`) | Ollama reranker (`QDRANT_RERANK_MODEL`) |
+| Score scale | cosine normalized to 0..1 (`RETRIEVAL_MIN_SCORE`) | raw cosine -1..1 (`QDRANT_RETRIEVAL_MIN_SCORE`) |
+| Data boundary | MongoDB cloud services | your hosts only |
+
+Scores are not comparable across pipelines; compare pipelines with the evaluation workbench, which records the pipeline of each run and warns when comparing runs from different pipelines. `/v1/status` reports every pipeline with its components, capabilities and health; for Qdrant pipelines that includes whether the embedding and reranker models are installed in Ollama.
 
 ## Configuration
 
@@ -419,7 +465,9 @@ The authenticated settings editor is available at `/tools/environment`. Enter th
 | `QDRANT_URL` / `QDRANT_API_KEY` | `http://localhost:6333` / empty | Qdrant endpoint and optional key |
 | `QDRANT_COLLECTION` | `rag_chunks` | Qdrant collection; `QDRANT_AUTO_CREATE` (default `true`) creates it |
 | `QDRANT_RETRIEVAL_MIN_SCORE` | `0.4` | Minimum dense score for Qdrant pipelines |
-| `QDRANT_RERANK_MODEL` | empty | FastEmbed cross-encoder model name. Runs on the gateway CPU independently of Ollama. The default Docker image includes the `rerank` extra and downloads the model on first use. Leave empty to disable. |
+| `QDRANT_RERANK_MODEL` | empty | Ollama reranker model for Qdrant pipelines, for example `dengcao/Qwen3-Reranker-0.6B:Q8_0`. Each candidate is scored through `/api/generate` with the Qwen3-Reranker prompt; the score is P(yes) from the token logprobs (requires Ollama 0.12.11+). Leave empty to disable. Atlas pipelines use `RETRIEVAL_RERANK_MODEL` instead. |
+| `OLLAMA_RERANK_BASE_URL` | empty | Ollama URL for reranking; blank reuses the embedding URL |
+| `OLLAMA_RERANK_CONCURRENCY` | `4` | Parallel rerank scoring requests; align with Ollama's `OLLAMA_NUM_PARALLEL` |
 | `OLLAMA_EMBEDDING_MODEL` | `bge-m3` | Ollama embedding model for Qdrant pipelines |
 | `OLLAMA_EMBEDDING_DIMENSIONS` | `1024` | Must match the model and the Qdrant collection |
 | `OLLAMA_EMBEDDING_BASE_URL` | empty | Ollama URL for embeddings; blank reuses `OLLAMA_BASE_URL` |
@@ -466,9 +514,10 @@ ruff check src tests scripts
 ## Limitations and next improvements
 
 - DOCX/PPTX extraction currently reads text and tables but not embedded images; the configured Ollama OCR model is used for PDF pages and standalone image files.
-- This starter stores chunk text and vectors together in Atlas. Atlas and its AI model endpoint are cloud services; do not ingest restricted content without approval.
+- Atlas pipelines store chunk text and vectors together in Atlas. Atlas and its AI model endpoint are cloud services; do not ingest restricted content without approval, or use a Qdrant pipeline.
 - Tenant-scoped API keys are optional and configured statically through `API_KEY_REGISTRY`. There is no user identity provider, dynamic tenant provisioning, or document-level ACL enforcement.
-- Retrieval uses tenant-filtered vector search, optional Atlas Search hybrid fusion, and optionally the Atlas `$rerank` stage. Hybrid search requires the separate `rag_chunks_text` Atlas Search index. Reranking requires MongoDB 9.0+ and Native Reranking enabled in Atlas project settings; the `rerank-3` and `rerank-3-lite` models additionally require an M10+ cluster. Additional metadata/ACL filters and query rewriting are not implemented; evaluate them against a labeled test set before adding them.
+- Retrieval uses tenant-filtered vector search, optional hybrid fusion (Atlas Search or Qdrant BM25), and optional reranking (Atlas `$rerank` or an Ollama reranker). Atlas hybrid search requires the separate `rag_chunks_text` Atlas Search index. Atlas reranking requires MongoDB 9.0+ and Native Reranking enabled in Atlas project settings; the `rerank-3` and `rerank-3-lite` models additionally require an M10+ cluster. Ollama reranking scores each candidate with one generation request, so its latency grows with `RETRIEVAL_RERANK_CANDIDATES`; it currently supports Qwen3-Reranker-style models. Additional metadata/ACL filters and query rewriting are not implemented; evaluate them against a labeled test set before adding them.
+- Documents are not migrated between pipelines; switching a tenant to another pipeline requires re-ingesting its documents there.
 - Embedding model, dimensions, chunking policy, and per-chunk content hash are recorded, but there is no automated re-embedding migration, incremental ingestion manifest, or deleted-file synchronization.
 - Chunking normalizes text into character-based chunks. Chat and retrieve request bodies also use manual rather than complete typed-schema validation.
 - Automated answer-quality scores are approximate model judgments, not verified ground truth. Review samples manually and calibrate against human labels; the configured answer model also acts as the judge and may exhibit self-preference. MongoDB Native Reranking may incur usage-based charges.
@@ -478,6 +527,8 @@ ruff check src tests scripts
 - [MongoDB Atlas Vector Search](https://www.mongodb.com/docs/atlas/atlas-vector-search/)
 - [MongoDB Vector Search query stage](https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-stage/)
 - [MongoDB `$rerank` aggregation stage](https://www.mongodb.com/docs/vector-search/query/aggregation-stages/rerank/)
+- [Qdrant hybrid queries](https://qdrant.tech/documentation/concepts/hybrid-queries/)
+- [Qwen3-Reranker](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B)
 - [Ollama OpenAI compatibility](https://github.com/ollama/ollama/blob/main/docs/openai.md)
 - [Open WebUI OpenAI-compatible connections](https://docs.openwebui.com/getting-started/api-endpoints/)
 - [FastAPI deployment](https://fastapi.tiangolo.com/deployment/)

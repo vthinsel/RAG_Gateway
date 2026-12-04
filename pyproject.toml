@@ -46,7 +46,6 @@ loader = [
     "python-pptx>=1.0,<2",
 ]
 qdrant = ["qdrant-client>=1.12,<2"]
-rerank = ["fastembed>=0.5,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -24,7 +24,6 @@
     atlas_search: "Atlas Search",
     atlas_native: "Atlas native",
     qdrant_bm25: "Qdrant BM25",
-    fastembed: "FastEmbed",
   };
 
   function providerName(provider) {

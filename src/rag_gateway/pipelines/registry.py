@@ -4,11 +4,9 @@ from typing import Any
 import httpx
 
 from rag_gateway.config import PipelineDefinition, Settings
-from rag_gateway.pipelines.base import PipelineInfo, RagPipeline, Reranker, UnknownPipelineError
+from rag_gateway.pipelines.base import PipelineInfo, RagPipeline, UnknownPipelineError
 
 PipelineBuilder = Callable[[str, PipelineDefinition], RagPipeline]
-
-_rerankers: dict[str, Reranker] = {}
 
 
 def describe_pipeline(pipeline_id: str, definition: PipelineDefinition, settings: Settings) -> PipelineInfo:
@@ -20,15 +18,6 @@ def describe_pipeline(pipeline_id: str, definition: PipelineDefinition, settings
     from rag_gateway.pipelines.qdrant.pipeline import QdrantPipeline
 
     return QdrantPipeline.describe(pipeline_id, definition, settings)
-
-
-def _reranker(model: str) -> Reranker:
-    reranker = _rerankers.get(model)
-    if reranker is None:
-        from rag_gateway.pipelines.rerankers.fastembed import FastEmbedReranker
-
-        reranker = _rerankers[model] = FastEmbedReranker(model)
-    return reranker
 
 
 def qdrant_client_key(definition: PipelineDefinition, settings: Settings) -> tuple[str, str]:
@@ -56,6 +45,7 @@ def build_qdrant_pipeline(
 ) -> RagPipeline:
     from rag_gateway.pipelines.embedders.ollama import OllamaEmbedder
     from rag_gateway.pipelines.qdrant.pipeline import QdrantPipeline
+    from rag_gateway.pipelines.rerankers.ollama import OllamaReranker
 
     key = qdrant_client_key(definition, settings)
     client = clients.get(key)
@@ -81,7 +71,10 @@ def build_qdrant_pipeline(
     rerank_model = definition.rerank_model or settings.qdrant_rerank_model
     return QdrantPipeline(
         pipeline_id, definition, settings, client, embedder,
-        reranker=_reranker(rerank_model) if rerank_model else None,
+        reranker=OllamaReranker(
+            http_client, settings.ollama_rerank_api_base_url, rerank_model,
+            concurrency=settings.ollama_rerank_concurrency,
+        ) if rerank_model else None,
     )
 
 

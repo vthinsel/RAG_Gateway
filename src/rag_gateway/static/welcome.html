@@ -116,10 +116,12 @@
         </svg>
       </div>
       <p class="flow-note">Component health refreshes automatically every 60 seconds and when you click Refresh status.
-        Each dashed band is one RAG pipeline with its own embedding model and vector store. Documents and
-        questions go to the pipeline named in the request (<code>pipeline</code>), else the tenant binding
-        (<code>TENANT_PIPELINES</code>), else the default pipeline. Dashed arrows show optional hybrid text
-        retrieval; stages marked "on request" run only when enabled per request (playground, evaluation, API).</p>
+        Each dashed band is one RAG pipeline with its own embedding model, vector store and optional reranker:
+        Atlas pipelines use Voyage embeddings and Atlas native reranking; Qdrant pipelines use Ollama for both
+        embeddings and reranking, so no cloud service is involved. Documents and questions go to the pipeline
+        named in the request (<code>pipeline</code>), else the tenant binding (<code>TENANT_PIPELINES</code>),
+        else the default pipeline. Dashed arrows show optional hybrid text retrieval fused by reciprocal rank;
+        stages marked "on request" run only when enabled per request (playground, evaluation, API).</p>
     </section>
     <section aria-labelledby="tools-title">
       <h2 id="tools-title">Gateway tools and endpoints</h2>
@@ -258,14 +260,25 @@
       stages.lexical = item.lexical
         ? { title: providerName(item.lexical.provider), detail: item.lexical.name, state: stages.lexicalState }
         : null;
-      stages.reranker = item.reranker
-        ? {
-            title: "Reranker",
-            detail: item.reranker.model || providerName(item.reranker.provider),
-            provider: providerName(item.reranker.provider),
-            state: { cls: defaults.rerank ? "ok" : "", text: defaults.rerank ? "default" : "on request" },
-          }
-        : null;
+      if (stages.lexical) {
+        stages.store.detail = [item.vector_store?.name, item.type === "atlas" ? "vector + text index" : "dense + BM25"]
+          .filter(Boolean).join(" · ");
+      }
+      if (item.reranker) {
+        const mode = defaults.rerank ? "default" : "on request";
+        const modelState = {
+          installed: { cls: "ok", text: `model installed · ${mode}` },
+          missing: { cls: "bad", text: `model missing · ${mode}` },
+        }[health.rerank_model];
+        stages.reranker = {
+          title: `${providerName(item.reranker.provider)} rerank`,
+          detail: item.reranker.model,
+          provider: item.reranker.endpoint,
+          state: modelState || { cls: defaults.rerank ? "ok" : "", text: mode },
+        };
+      } else {
+        stages.reranker = null;
+      }
       return stages;
     }
 
@@ -343,7 +356,7 @@
         svgElement("text", { class: "flow-lane-label", x: 26, y: ingestTop + 28 }, "Document ingestion"),
       );
       drawNode(flowSvg, { x: 20, y: ingestCy - 35, w: 120, title: "Documents", detail: "source files" });
-      drawNode(flowSvg, { x: 175, y: ingestCy - 35, w: 140, title: "Loader + chunks", detail: "parse · OCR · split" });
+      drawNode(flowSvg, { x: 175, y: ingestCy - 35, w: 140, title: "Loader + chunks", detail: "Ollama OCR · sections" });
       drawLink(flowSvg, `M 140 ${ingestCy} H 175`);
       items.forEach((item, index) => {
         const bandY = ingestTop + LANE_HEAD + index * (ingestBand + GAP);
@@ -379,7 +392,7 @@
         const bandY = queryTop + LANE_HEAD + index * (queryBand + GAP);
         const nodeY = bandY + HEADER;
         const rowCy = nodeY + NODE / 2;
-        drawBand(flowSvg, item, 335, bandY, 573, queryBand);
+        drawBand(flowSvg, item, 335, bandY, 582, queryBand);
         drawLink(flowSvg, `M 315 ${queryCy} H 330 V ${rowCy} H 350`);
         drawNode(flowSvg, {
           x: 350, y: nodeY, w: 160, title: "Query embedding",
@@ -398,8 +411,8 @@
         let lastRight = 715;
         if (stage.reranker) {
           drawLink(flowSvg, `M 715 ${rowCy} H 745`);
-          drawNode(flowSvg, { x: 745, y: nodeY, w: 155, ...stage.reranker });
-          lastRight = 900;
+          drawNode(flowSvg, { x: 745, y: nodeY, w: 165, ...stage.reranker });
+          lastRight = 910;
         }
         drawLink(flowSvg, `M ${lastRight} ${rowCy} H 920 V ${queryCy} H 935`);
       });

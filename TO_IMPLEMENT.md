@@ -23,5 +23,11 @@ These are the remaining improvement ideas not included in the current change.
 ## Performance and retrieval
 
 - [ ] Add tenant- and configuration-safe query embedding/retrieval caching with invalidation on ingestion.
-- [ ] Run the independent vector and lexical hybrid-search branches concurrently and evaluate latency under load.
+- [ ] Run the independent vector and lexical hybrid-search branches concurrently and evaluate latency under load. (Done for the Qdrant pipeline, which runs dense and BM25 queries concurrently; the Atlas pipeline still runs them sequentially.)
 - [ ] Reuse embeddings for unchanged chunks when a document is re-ingested.
+
+## Pluggable pipelines
+
+- [x] Make the RAG pipeline pluggable (embedder + vector store + optional lexical/hybrid + optional reranker), with per-request, per-tenant and default routing (`RAG_PIPELINES`, `TENANT_PIPELINES`, `DEFAULT_RAG_PIPELINE`).
+- [x] Add a fully local Qdrant pipeline with Ollama embeddings (`/api/embed`), dense + BM25 sparse hybrid retrieval and RRF fusion.
+- [x] Add local reranking through an Ollama-hosted reranker model (`QDRANT_RERANK_MODEL`).

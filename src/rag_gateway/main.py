@@ -288,6 +288,11 @@ async def _initialize_integrations(app: FastAPI, settings: Settings) -> None:
                 logger.info("Configured Ollama embedding model %r is installed", model)
             else:
                 logger.warning("Configured Ollama embedding model %r is not installed", model)
+        for model in _ollama_rerank_models(settings):
+            if _model_installed(model, models):
+                logger.info("Configured Ollama reranker model %r is installed", model)
+            else:
+                logger.warning("Configured Ollama reranker model %r is not installed", model)
     except (httpx.HTTPError, ValueError) as error:
         logger.warning(
             "Ollama model discovery failed: endpoint=%s error=%s",
@@ -309,6 +314,15 @@ def _ollama_embedding_models(settings: Settings) -> list[str]:
         if definition.type == "qdrant"
     }
     return sorted(models)
+
+
+def _ollama_rerank_models(settings: Settings) -> list[str]:
+    models = {
+        definition.rerank_model or settings.qdrant_rerank_model
+        for definition in settings.effective_rag_pipelines.values()
+        if definition.type == "qdrant"
+    }
+    return sorted(model for model in models if model)
 
 
 def _model_installed(model: str, models: list[str]) -> bool:
@@ -868,6 +882,16 @@ async def _qdrant_pipeline_health(
     else:
         health["embedding_model"] = "missing"
         health["status"] = "unavailable"
+    reranker = entry.get("reranker")
+    if reranker:
+        if models is None:
+            health["rerank_model"] = "unknown"
+        elif _model_installed(reranker["model"], models):
+            health["rerank_model"] = "installed"
+        else:
+            health["rerank_model"] = "missing"
+            if health["status"] == "ready":
+                health["status"] = "degraded"
     return health
 
 

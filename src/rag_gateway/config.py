@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     qdrant_auto_create: bool = True
     qdrant_retrieval_min_score: float = Field(default=0.4, ge=-1.0, le=1.0)
     qdrant_rerank_model: str = ""
+    ollama_rerank_base_url: str = ""
+    ollama_rerank_concurrency: int = Field(default=4, ge=1, le=64)
     ollama_embedding_base_url: str = ""
     ollama_embedding_model: str = Field(default="bge-m3", min_length=1)
     ollama_embedding_dimensions: int = Field(default=1024, ge=1)
@@ -141,6 +143,11 @@ class Settings(BaseSettings):
     def ollama_embedding_api_base_url(self) -> str:
         base = (self.ollama_embedding_base_url or self.ollama_base_url).strip().rstrip("/")
         return base.removesuffix("/v1")
+
+    @property
+    def ollama_rerank_api_base_url(self) -> str:
+        base = self.ollama_rerank_base_url.strip().rstrip("/")
+        return base.removesuffix("/v1") if base else self.ollama_embedding_api_base_url
 
     @model_validator(mode="after")
     def validate_pipelines(self) -> "Settings":

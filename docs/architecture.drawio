@@ -1,110 +1,134 @@
 <mxfile host="65bd71144e">
     <diagram id="atlas-rag-architecture" name="System Architecture">
-        <mxGraphModel dx="958" dy="616" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="800" math="0" shadow="0">
+        <mxGraphModel dx="958" dy="616" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1720" pageHeight="980" math="0" shadow="0">
             <root>
                 <mxCell id="0"/>
                 <mxCell id="1" parent="0"/>
-                <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=24;fontStyle=1;" value="Atlas RAG Gateway | System Architecture" vertex="1">
-                    <mxGeometry height="40" width="700" x="30" y="20" as="geometry"/>
+                <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=24;fontStyle=1;" value="RAG Gateway | System Architecture (pluggable pipelines)" vertex="1">
+                    <mxGeometry height="40" width="900" x="30" y="20" as="geometry"/>
                 </mxCell>
                 <mxCell id="project-status" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=11;" value="Independent personal project; not affiliated with, sponsored by, or endorsed by MongoDB, Inc." vertex="1">
                     <mxGeometry height="20" width="900" x="30" y="55" as="geometry"/>
                 </mxCell>
-                <mxCell id="boundary-local" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 8;fillColor=#f7fbfa;strokeColor=#63a89d;strokeWidth=2;verticalAlign=top;align=left;fontStyle=1;fontSize=14;spacingTop=10;spacingLeft=12;" value="LOCAL / ON-PREM" vertex="1">
-                    <mxGeometry height="630" width="650" x="20" y="90" as="geometry"/>
+                <mxCell id="boundary-local" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 8;fillColor=#f7fbfa;strokeColor=#63a89d;strokeWidth=2;verticalAlign=top;align=left;fontStyle=1;fontSize=14;spacingTop=10;spacingLeft=12;arcSize=2;" value="LOCAL / ON-PREM (nothing leaves your infrastructure)" vertex="1">
+                    <mxGeometry height="850" width="1040" x="20" y="90" as="geometry"/>
                 </mxCell>
-                <mxCell id="boundary-cloud" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 8;fillColor=#fcfaf5;strokeColor=#d5a34c;strokeWidth=2;verticalAlign=top;align=left;fontStyle=1;fontSize=14;spacingTop=10;spacingLeft=12;" value="CLOUD SERVICES" vertex="1">
-                    <mxGeometry height="630" width="650" x="730" y="90" as="geometry"/>
+                <mxCell id="boundary-cloud" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 8;fillColor=#fcfaf5;strokeColor=#d5a34c;strokeWidth=2;verticalAlign=top;align=left;fontStyle=1;fontSize=14;spacingTop=10;spacingLeft=12;arcSize=3;" value="CLOUD SERVICES" vertex="1">
+                    <mxGeometry height="850" width="590" x="1090" y="90" as="geometry"/>
                 </mxCell>
-                <mxCell id="files" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e5f4f0;strokeColor=#288879;strokeWidth=2;fontSize=15;fontStyle=1;" value="Local TXT / Markdown files&#xa;Folder ingester" vertex="1">
-                    <mxGeometry height="80" width="220" x="55" y="130" as="geometry"/>
+                <mxCell id="files" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e5f4f0;strokeColor=#288879;strokeWidth=2;fontSize=15;fontStyle=1;" value="Local files / folders&#xa;Folder ingester" vertex="1">
+                    <mxGeometry height="70" width="220" x="50" y="130" as="geometry"/>
                 </mxCell>
                 <mxCell id="webui" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f1fa;strokeColor=#4d82b4;strokeWidth=2;fontSize=15;fontStyle=1;" value="Open WebUI&#xa;Chat client" vertex="1">
-                    <mxGeometry height="80" width="220" x="55" y="310" as="geometry"/>
+                    <mxGeometry height="70" width="220" x="50" y="255" as="geometry"/>
                 </mxCell>
                 <mxCell id="hermes" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f9e9e4;strokeColor=#bd7057;strokeWidth=2;fontSize=15;fontStyle=1;" value="Hermes agent&#xa;OpenAI-compatible client" vertex="1">
-                    <mxGeometry height="80" width="220" x="55" y="500" as="geometry"/>
+                    <mxGeometry height="70" width="220" x="50" y="375" as="geometry"/>
                 </mxCell>
-                <mxCell id="gateway" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff1cc;strokeColor=#c08a20;strokeWidth=3;fontSize=16;fontStyle=1;" value="FastAPI RAG Gateway&#xa;Authentication | chunking | retrieval&#xa;OpenAI-compatible chat API" vertex="1">
-                    <mxGeometry height="130" width="250" x="370" y="320" as="geometry"/>
+                <mxCell id="webtools" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff8dc;strokeColor=#c8a84e;strokeWidth=2;fontSize=13;fontStyle=1;" value="Web tools (pipeline selector)&#xa;Playground | evaluation | document loader | chunks | monitoring" vertex="1">
+                    <mxGeometry height="80" width="220" x="50" y="490" as="geometry"/>
                 </mxCell>
-                <mxCell id="voyage" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f9e9e4;strokeColor=#bd7057;strokeWidth=2;fontSize=15;fontStyle=1;" value="MongoDB AI Models API&#xa;Embedding model&#xa;Document + query vectors" vertex="1">
-                    <mxGeometry height="100" width="230" x="900" y="140" as="geometry"/>
+                <mxCell id="gateway" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff1cc;strokeColor=#c08a20;strokeWidth=3;fontSize=16;fontStyle=1;verticalAlign=top;spacingTop=6;arcSize=4;" value="FastAPI RAG Gateway" vertex="1">
+                    <mxGeometry height="460" width="330" x="310" y="120" as="geometry"/>
                 </mxCell>
-                <mxCell id="atlas" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e6f2e2;strokeColor=#62934b;strokeWidth=2;fontSize=15;fontStyle=1;" value="MongoDB Atlas&#xa;Vector Search index&#xa;Chunks + metadata + vectors" vertex="1">
-                    <mxGeometry height="110" width="230" x="900" y="350" as="geometry"/>
+                <mxCell id="gateway-api" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#c08a20;strokeWidth=2;fontSize=13;fontStyle=1;" value="Authentication | tenants&#xa;Document loader + section-aware chunking&#xa;OpenAI-compatible chat API (rag-local)" vertex="1">
+                    <mxGeometry height="100" width="290" x="330" y="160" as="geometry"/>
                 </mxCell>
-                <mxCell id="ollama" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f1fa;strokeColor=#4d82b4;strokeWidth=2;fontSize=15;fontStyle=1;" value="Ollama&#xa;Local chat model&#xa;Generation stays on-prem" vertex="1">
-                    <mxGeometry height="100" width="230" x="380" y="600" as="geometry"/>
+                <mxCell id="router" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#c08a20;strokeWidth=2;fontSize=13;fontStyle=1;" value="Pipeline router&#xa;request &quot;pipeline&quot; &gt; TENANT_PIPELINES &gt; DEFAULT_RAG_PIPELINE&#xa;(pipelines built lazily, separate stores)" vertex="1">
+                    <mxGeometry height="100" width="290" x="330" y="300" as="geometry"/>
                 </mxCell>
-                <mxCell id="e-files" edge="1" parent="1" source="files" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="gateway" value="Ingest document">
+                <mxCell id="observability" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#c08a20;strokeWidth=2;fontSize=13;fontStyle=1;" value="Observability&#xa;/metrics (Prometheus) | OpenTelemetry traces&#xa;SQLite usage ledger (tokens, cost)" vertex="1">
+                    <mxGeometry height="100" width="290" x="330" y="440" as="geometry"/>
+                </mxCell>
+                <mxCell id="monitoring" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#eeeeee;strokeColor=#6c7a89;strokeWidth=2;fontSize=13;fontStyle=1;" value="Monitoring stack (optional)&#xa;Prometheus / InfluxDB | OTel Collector + Tempo | Grafana" vertex="1">
+                    <mxGeometry height="90" width="290" x="330" y="800" as="geometry"/>
+                </mxCell>
+                <mxCell id="qdrant-group" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#eef7f4;strokeColor=#288879;strokeWidth=2;verticalAlign=top;align=center;fontStyle=1;fontSize=14;spacingTop=4;arcSize=4;" value="Qdrant pipeline (type &quot;qdrant&quot;) - fully local" vertex="1">
+                    <mxGeometry height="330" width="330" x="690" y="440" as="geometry"/>
+                </mxCell>
+                <mxCell id="q-embed" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f1fa;strokeColor=#4d82b4;strokeWidth=2;fontSize=13;fontStyle=1;" value="Ollama embeddings&#xa;POST /api/embed (bge-m3, 1024 d)" vertex="1">
+                    <mxGeometry height="70" width="290" x="710" y="480" as="geometry"/>
+                </mxCell>
+                <mxCell id="q-store" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e5f4f0;strokeColor=#288879;strokeWidth=2;fontSize=13;fontStyle=1;" value="Qdrant collection&#xa;dense vector (cosine) + BM25 sparse vector&#xa;[hybrid] client-side RRF fusion" vertex="1">
+                    <mxGeometry height="80" width="290" x="710" y="580" as="geometry"/>
+                </mxCell>
+                <mxCell id="q-rerank" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f1fa;strokeColor=#4d82b4;strokeWidth=2;fontSize=13;fontStyle=1;" value="[optional] Ollama reranker&#xa;POST /api/generate (Qwen3-Reranker)" vertex="1">
+                    <mxGeometry height="60" width="290" x="710" y="690" as="geometry"/>
+                </mxCell>
+                <mxCell id="ollama" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f1fa;strokeColor=#4d82b4;strokeWidth=2;fontSize=15;fontStyle=1;" value="Ollama (local)&#xa;Chat model | OCR (glm-ocr)&#xa;Qdrant embeddings + reranker" vertex="1">
+                    <mxGeometry height="110" width="330" x="690" y="800" as="geometry"/>
+                </mxCell>
+                <mxCell id="atlas-group" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#f4f9f1;strokeColor=#62934b;strokeWidth=2;verticalAlign=top;align=center;fontStyle=1;fontSize=14;spacingTop=4;arcSize=3;" value="Atlas pipeline (type &quot;atlas&quot;, default) - cloud" vertex="1">
+                    <mxGeometry height="560" width="550" x="1110" y="120" as="geometry"/>
+                </mxCell>
+                <mxCell id="voyage" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f9e9e4;strokeColor=#bd7057;strokeWidth=2;fontSize=14;fontStyle=1;" value="MongoDB AI Models API&#xa;Voyage embeddings (voyage-4, 1024 d)" vertex="1">
+                    <mxGeometry height="80" width="500" x="1135" y="165" as="geometry"/>
+                </mxCell>
+                <mxCell id="atlas" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e6f2e2;strokeColor=#62934b;strokeWidth=2;fontSize=14;fontStyle=1;" value="MongoDB Atlas&#xa;Atlas Vector Search ($vectorSearch, rag_chunks_vector)&#xa;Chunks + metadata + vectors" vertex="1">
+                    <mxGeometry height="90" width="500" x="1135" y="285" as="geometry"/>
+                </mxCell>
+                <mxCell id="atlas-search" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e6f2e2;strokeColor=#62934b;strokeWidth=2;fontSize=14;fontStyle=1;" value="[optional hybrid] Atlas Search ($search, rag_chunks_text)&#xa;reciprocal-rank fusion" vertex="1">
+                    <mxGeometry height="80" width="500" x="1135" y="415" as="geometry"/>
+                </mxCell>
+                <mxCell id="atlas-rerank" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e6f2e2;strokeColor=#62934b;strokeWidth=2;fontSize=14;fontStyle=1;" value="[optional] Atlas native reranking&#xa;$rerank stage (rerank-2.5)" vertex="1">
+                    <mxGeometry height="80" width="500" x="1135" y="535" as="geometry"/>
+                </mxCell>
+                <mxCell id="data-boundary" parent="1" style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;size=15;fillColor=#fff8dc;strokeColor=#c8a84e;fontSize=13;align=left;spacingLeft=8;" value="Data boundary: the Atlas pipeline sends document and query text (and rerank candidates) to MongoDB over HTTPS. The Qdrant pipeline keeps embeddings, storage and reranking on-prem. Chat generation and OCR always run on local Ollama." vertex="1">
+                    <mxGeometry height="100" width="550" x="1110" y="720" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-files" edge="1" parent="1" source="files" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.098;entryDx=0;entryDy=0;" target="gateway" value="Ingest documents">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="e-webui-in" edge="1" parent="1" source="webui" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="gateway" value="Chat request">
+                <mxCell id="e-webui" edge="1" parent="1" source="webui" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;startArrow=block;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.37;entryDx=0;entryDy=0;" target="gateway" value="Chat / answer + [S1]">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="e-hermes-in" edge="1" parent="1" source="hermes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="gateway" value="Chat / agent request">
-                    <mxGeometry relative="1" x="0.1273" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="410" y="540"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="e-gateway-voyage" edge="1" parent="1" source="gateway" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="voyage" value="Text to embed&#xa;(HTTPS)">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="1015" y="340"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="e-voyage-gateway" edge="1" parent="1" source="voyage" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="gateway" value="Embedding vectors">
-                    <mxGeometry relative="1" x="0.1652" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="570" y="190"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="e-gateway-atlas" edge="1" parent="1" source="gateway" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="atlas" value="Chunks + vectors&#xa;upsert / $vectorSearch">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="760" y="370"/>
-                            <mxPoint x="760" y="370"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="e-atlas-gateway" edge="1" parent="1" source="atlas" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="gateway" value="Tenant-filtered&#xa;top-k evidence">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="760" y="405"/>
-                            <mxPoint x="760" y="405"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="e-gateway-ollama" edge="1" parent="1" source="gateway" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="ollama" value="Augmented prompt&#xa;(local network)">
-                    <mxGeometry relative="1" x="0.1067" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="540" y="520"/>
-                            <mxPoint x="540" y="520"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="e-ollama-gateway" edge="1" parent="1" source="ollama" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="gateway" value="Completion / stream">
-                    <mxGeometry relative="1" x="0.1294" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="480" y="520"/>
-                            <mxPoint x="480" y="520"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="e-gateway-webui" edge="1" parent="1" source="gateway" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="webui" value="Answer + [S1] citations">
+                <mxCell id="e-hermes" edge="1" parent="1" source="hermes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;startArrow=block;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.63;entryDx=0;entryDy=0;" target="gateway" value="Agent request / answer">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="e-gateway-hermes" edge="1" parent="1" source="gateway" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="hermes" value="Answer">
+                <mxCell id="e-webtools" edge="1" parent="1" source="webtools" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;startArrow=block;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.891;entryDx=0;entryDy=0;" target="gateway" value="Admin / eval APIs">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-api-router" edge="1" parent="1" source="gateway-api" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="router" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-router-atlas" edge="1" parent="1" source="router" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;startArrow=block;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0;entryY=0.375;entryDx=0;entryDy=0;" target="atlas-group" value="Atlas pipeline&#xa;text to embed, chunks, queries (HTTPS)">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-router-qdrant" edge="1" parent="1" source="router" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;startArrow=block;exitX=1;exitY=0.8;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="qdrant-group" value="Qdrant pipeline (local network)">
                     <mxGeometry relative="1" as="geometry">
                         <Array as="points">
-                            <mxPoint x="165" y="420"/>
+                            <mxPoint x="855" y="380"/>
                         </Array>
                     </mxGeometry>
+                </mxCell>
+                <mxCell id="e-voyage-atlas" edge="1" parent="1" source="voyage" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="atlas" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-atlas-search" edge="1" parent="1" source="atlas" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="atlas-search" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-search-rerank" edge="1" parent="1" source="atlas-search" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="atlas-rerank" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-qembed-qstore" edge="1" parent="1" source="q-embed" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;" target="q-store" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-qstore-qrerank" edge="1" parent="1" source="q-store" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="q-rerank" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-qdrant-ollama" edge="1" parent="1" source="qdrant-group" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;startArrow=block;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="ollama" value="/api/embed + /api/generate">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e-gateway-ollama" edge="1" parent="1" source="gateway" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;startArrow=block;exitX=1;exitY=0.957;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="ollama" value="Chat completion / stream&#xa;+ OCR (local network)">
+                    <mxGeometry relative="1" x="0.3" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="660" y="560"/>
+                            <mxPoint x="660" y="855"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e-obs-monitoring" edge="1" parent="1" source="observability" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;endArrow=block;dashed=1;" target="monitoring" value="/metrics scrape&#xa;OTLP/HTTP traces">
+                    <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
             </root>
         </mxGraphModel>

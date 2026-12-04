@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import sqlite3
 from hashlib import sha256
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from rag_gateway.config import PipelineDefinition, Settings, get_settings
-from rag_gateway.main import app
+from rag_gateway.main import _qdrant_pipeline_health, app
 from rag_gateway.operations import OperationsStore
 from rag_gateway.pipelines.base import (
     PipelineBackendError,
@@ -21,6 +22,7 @@ from rag_gateway.pipelines.base import (
 from rag_gateway.pipelines.embedders.ollama import OllamaEmbedder
 from rag_gateway.pipelines.qdrant.pipeline import QdrantPipeline
 from rag_gateway.pipelines.registry import PipelineRouter, create_qdrant_client
+from rag_gateway.pipelines.rerankers.ollama import OllamaReranker
 
 DIMENSIONS = 16
 
@@ -139,6 +141,54 @@ async def test_ollama_embedder_applies_prefixes_batches_and_validates_dimensions
         ["search_document: c"],
         ["search_query: q"],
     ]
+
+
+async def test_ollama_reranker_scores_from_yes_no_logprobs_and_reorders_qdrant_results() -> None:
+    requests: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        requests.append({"url": str(request.url), **payload})
+        relevant = "noon" in payload["prompt"]
+        yes, no = (-0.1, -2.5) if relevant else (-3.0, -0.05)
+        return httpx.Response(200, json={"response": "yes", "logprobs": [{
+            "token": "yes" if relevant else "no", "logprob": max(yes, no),
+            "top_logprobs": [{"token": "yes", "logprob": yes}, {"token": " no", "logprob": no}],
+        }]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        reranker = OllamaReranker(http_client, "http://ollama:11434/v1", "qwen3-reranker", concurrency=2)
+        settings = _qdrant_settings()
+        client = create_qdrant_client(":memory:", "", timeout=5)
+        pipeline = QdrantPipeline(
+            "local", PipelineDefinition(type="qdrant"), settings, client, HashEmbedder(), reranker=reranker,
+        )
+        try:
+            await pipeline.index_document(
+                "tenant-a", "doc", ["Watering schedule", "Watering happens at noon"], {},
+            )
+            results = await pipeline.retrieve(
+                "tenant-a", "watering schedule", 2, rerank_enabled=True, retrieval_min_score=-1.0,
+            )
+        finally:
+            await client.close()
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"response": "yes"}))
+    ) as old_client:
+        with pytest.raises(PipelineBackendError, match="logprobs"):
+            await OllamaReranker(old_client, "http://ollama:11434", "old-ollama").rerank("q", ["t"])
+
+    assert pipeline.info.reranker is not None and pipeline.info.reranker.provider == "ollama"
+    assert [result["text"] for result in results] == ["Watering happens at noon", "Watering schedule"]
+    assert results[0]["rerank_score"] == pytest.approx(1 / (1 + math.exp(-2.4)))
+    assert results[1]["rerank_score"] < 0.1
+    assert {request["url"] for request in requests} == {"http://ollama:11434/api/generate"}
+    assert all(
+        request["raw"] and request["logprobs"] and request["options"]["num_predict"] == 1
+        and "<Query>: watering schedule" in request["prompt"]
+        for request in requests
+    )
 
 
 async def test_qdrant_pipeline_isolates_tenants_and_manages_documents(qdrant_pipeline: QdrantPipeline) -> None:
@@ -297,3 +347,25 @@ def test_status_reports_pipelines_and_compare_warns_on_pipeline_mismatch(qdrant_
     assert comparison["pipeline"] == "local"
     assert comparison["baseline_pipeline"] == "atlas"
     assert [warning["code"] for warning in comparison["warnings"]] == ["pipeline_mismatch"]
+
+
+@pytest.mark.parametrize(
+    ("models", "rerank_state", "status"),
+    [(["bge-m3:latest", "qwen3-reranker:latest"], "installed", "ready"),
+     (["bge-m3"], "missing", "degraded"),
+     (None, "unknown", "ready")],
+)
+async def test_qdrant_status_reports_ollama_reranker_model(
+    models: list[str] | None, rerank_state: str, status: str,
+) -> None:
+    class Pipeline:
+        async def health(self) -> dict[str, Any]:
+            return {"status": "ready", "collection": "ready"}
+
+    router = type("Router", (), {"get": lambda self, _: Pipeline()})()
+    entry = {"id": "local", "embedding": {"model": "bge-m3"}, "reranker": {"model": "qwen3-reranker"}}
+
+    health = await _qdrant_pipeline_health(router, entry, models)
+
+    assert health["rerank_model"] == rerank_state
+    assert health["status"] == status

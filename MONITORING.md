@@ -11,6 +11,8 @@ Install the project's dependencies again after updating:
 
 ```powershell
 python -m pip install -e ".[dev,loader]"
+# add the qdrant extra when a Qdrant pipeline is configured:
+python -m pip install -e ".[dev,loader,qdrant]"
 ```
 
 Set these values in `.env`, or use the authenticated environment settings page:
@@ -61,6 +63,18 @@ MODEL_PRICING={"mongodb_ai:embedding:voyage-4":{"input_per_million_usd":0.1},"ol
 Use your contracted prices, or explicit zero input/output rates for a model you
 intend to treat as free. Unconfigured prices do not imply zero cost.
 
+Models served by your own Ollama (chat, OCR, and the Qdrant pipeline's
+embeddings and reranker) have no per-token vendor price. To report them as
+zero-cost instead of "unpriced", configure explicit zero rates (or your own
+internal infrastructure rate), for example:
+
+```dotenv
+MODEL_PRICING={"ollama:generation:qwen3.5:9b":{"input_per_million_usd":0,"output_per_million_usd":0},"ollama:ocr:glm-ocr":{"input_per_million_usd":0,"output_per_million_usd":0},"ollama:embedding:bge-m3":{"input_per_million_usd":0},"ollama:rerank:dengcao/Qwen3-Reranker-0.6B:Q8_0":{"per_request_usd":0}}
+```
+
+Ollama reranking records no token counts (see below), so only a
+`per_request_usd` rate makes it priced.
+
 - Token-based cost is `input_tokens * input_per_million_usd / 1e6 +
   output_tokens * output_per_million_usd / 1e6`.
 - `per_request_usd` adds a fixed charge per recorded invocation. With no
@@ -69,9 +83,17 @@ intend to treat as free. Unconfigured prices do not imply zero cost.
 - Without a fixed price, missing rates for nonzero token components or missing
   input/output counts make the cost unknown. Negative and non-finite prices and
   unknown pricing fields are rejected.
-- `mongodb_ai:embedding:<model>` records each embedding HTTP attempt, including
-  retries, in ingestion and query paths. Reported `usage.total_tokens` is the
-  embedding input count; no character-to-token guess is persisted.
+- `mongodb_ai:embedding:<model>` (Atlas pipeline, Voyage models) records each
+  embedding HTTP attempt, including retries, in ingestion and query paths.
+  Reported `usage.total_tokens` is the embedding input count; no
+  character-to-token guess is persisted.
+- `ollama:embedding:<model>` (Qdrant pipeline) records each Ollama `/api/embed`
+  attempt, including retries, in ingestion and query paths. Ollama's
+  `prompt_eval_count` is stored as the total token count when returned.
+- `ollama:rerank:<model>` (Qdrant pipeline) records one call per reranking pass
+  over the candidate set, not one per scored (query, chunk) pair sent to
+  `/api/generate`. No token counts are recorded, so these calls always appear
+  as missing usage.
 - `ollama:generation:<model>` records one call per streamed or non-streamed
   generation. Streams request `stream_options.include_usage`; the last upstream
   usage snapshot is saved once, not added repeatedly. An older upstream may
@@ -79,7 +101,7 @@ intend to treat as free. Unconfigured prices do not imply zero cost.
   without `[DONE]` are retained as failed/incomplete rather than zero usage.
 - `ollama:evaluation_judge:<model>` records each local answer-quality judge call;
   its answer generation is recorded separately as `ollama:generation:<model>`.
-- `atlas:rerank:<model>` records native reranking aggregations. Atlas does not
+- `atlas:rerank:<model>` (Atlas pipeline) records native reranking aggregations. Atlas does not
   return reranking token usage through this path, so token counts stay unknown.
   Configure a fixed per-invocation estimate only if appropriate to your pricing
   agreement; it is not an authoritative charge or a document-count tariff.
@@ -112,6 +134,11 @@ invoice or guaranteed exactly-once billing through crashes.
 | `rag_gateway_model_unpriced_calls_total` | Calls without a complete cost estimate |
 
 Model metrics have `tenant_id`, `provider`, `operation`, and `model` labels.
+There is no `pipeline` label on metrics or spans: identify the pipeline from
+the provider/model (for example `mongodb_ai`/`atlas` for the Atlas pipeline,
+`ollama` embedding/rerank models for a Qdrant pipeline) and from the
+pipeline-specific stage names below. Two Qdrant pipelines sharing the same
+embedding and rerank models are not distinguishable in these series.
 Unknown token/cost values are omitted, not exported as fabricated zeros. Always
 show missing-usage and unpriced-call panels next to token and cost panels.
 SQLite aggregates survive Gateway restarts; HTTP and stage counters do not.
@@ -197,11 +224,28 @@ histogram_quantile(0.95,
 )
 ```
 
+Stage names depend on the pipeline that served the request:
+
+| Stage | Pipeline | Meaning |
+| --- | --- | --- |
+| `retrieval` | all | Parent stage around the whole retrieval call |
+| `embedding` | all | Query embedding (Voyage via MongoDB AI, or Ollama `/api/embed`) |
+| `atlas_vector` | Atlas | `$vectorSearch` aggregation without reranking (also the vector branch of hybrid retrieval) |
+| `atlas_vector_rerank` | Atlas | Combined `$vectorSearch` + `$rerank` aggregation (vector-only retrieval) |
+| `atlas_lexical` | Atlas | Atlas Search lexical branch of hybrid retrieval |
+| `atlas_hybrid_rerank` | Atlas | Separate post-fusion `$rerank` aggregation |
+| `qdrant_vector` | Qdrant | Dense vector query |
+| `qdrant_hybrid` | Qdrant | Concurrent dense + BM25 sparse queries (fusion is client-side) |
+| `rerank` | Qdrant | Ollama reranker scoring of the candidates via `/api/generate` |
+| `ollama`, `ollama_stream` | all | Chat generation (non-streamed / streamed); `ollama` also covers evaluation answer/judge calls |
+
 `atlas_vector_rerank` is a combined vector/rerank measurement for vector-only
 retrieval. Hybrid reranking runs after fusion and is measured separately as
 `atlas_hybrid_rerank`. These are client-visible aggregation durations, not
-database-internal timings. `retrieval` includes its embedding/Atlas child
-stages: do not stack the parent and children together. Buckets have finite
+database-internal timings. `retrieval` includes its embedding and
+vector-store/rerank child stages: do not stack the parent and children
+together. Atlas and Qdrant scores and latencies are not directly comparable;
+filter panels by stage when comparing pipelines. Buckets have finite
 resolution; no requests means no percentile, not zero latency.
 
 **Tokens over selected interval**, stat/table:
@@ -357,10 +401,15 @@ In Grafana Explore, choose Tempo and search for service `rag-gateway`, or paste
 the trace ID from the monitoring request details/JSON request log. The span
 attribute `rag.request_id` correlates with the response's `X-Request-ID`.
 Request spans use route templates. Child spans cover retrieval, embedding
-batches, Atlas vector/lexical search and generation, including streaming.
-Native reranking is represented by `atlas_vector_rerank` for vector-only retrieval
+batches (`embedding.batch`, with `gen_ai.request.model`; Ollama batches also set
+`gen_ai.system=ollama`), Atlas vector/lexical search, Qdrant vector/hybrid
+search, reranking and generation, including streaming. The Gateway forwards
+trace context to Ollama embedding, rerank and chat calls as well as to the
+MongoDB AI embedding endpoint.
+Atlas native reranking is represented by `atlas_vector_rerank` for vector-only retrieval
 or `atlas_hybrid_rerank` for the separate post-fusion hybrid aggregation, with
 model attributes. No artificial split of a combined aggregation is claimed.
+Qdrant pipeline reranking is a separate `rerank` span with Ollama model attributes.
 
 Traces do not include prompts, answers, source text, raw URLs, credentials or
 exception messages/stack traces. Error spans retain safe exception type/status.

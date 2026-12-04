@@ -94,7 +94,10 @@ class QdrantPipeline(RagPipeline):
             info = replace(
                 info,
                 capabilities=replace(info.capabilities, rerank=reranker is not None),
-                reranker=ComponentInfo(provider="fastembed", model=reranker.model) if reranker else None,
+                reranker=ComponentInfo(
+                    provider="ollama", model=reranker.model,
+                    endpoint=httpx.URL(settings.ollama_rerank_api_base_url).host,
+                ) if reranker else None,
             )
         self.info = info
 
@@ -118,7 +121,10 @@ class QdrantPipeline(RagPipeline):
                 endpoint=httpx.URL(url).host if url and url != ":memory:" else url,
             ),
             capabilities=Capabilities(hybrid=True, rerank=bool(rerank_model), score_kind="cosine"),
-            reranker=ComponentInfo(provider="fastembed", model=rerank_model) if rerank_model else None,
+            reranker=ComponentInfo(
+                provider="ollama", model=rerank_model,
+                endpoint=httpx.URL(settings.ollama_rerank_api_base_url).host,
+            ) if rerank_model else None,
             lexical=ComponentInfo(provider="qdrant_bm25", name=SPARSE_VECTOR),
             default_min_score=(
                 definition.retrieval_min_score
@@ -313,14 +319,14 @@ class QdrantPipeline(RagPipeline):
     ) -> list[dict[str, Any]]:
         assert self.reranker is not None
         with processing_stage("rerank"):
-            annotate_model_span("fastembed", "rerank", self.reranker.model)
+            annotate_model_span("ollama", "rerank", self.reranker.model)
             outcome = "error"
             try:
                 scores = await self.reranker.rerank(query, [result["text"] for result in results])
                 outcome = "success"
             finally:
                 await persist_model_usage(
-                    "fastembed", "rerank", self.reranker.model, None, outcome, tenant_id=tenant_id,
+                    "ollama", "rerank", self.reranker.model, None, outcome, tenant_id=tenant_id,
                 )
         for result, score in zip(results, scores, strict=True):
             result["rerank_score"] = score
