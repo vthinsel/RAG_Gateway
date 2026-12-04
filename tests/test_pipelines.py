@@ -143,6 +143,19 @@ async def test_ollama_embedder_applies_prefixes_batches_and_validates_dimensions
     ]
 
 
+async def test_reranker_token_handling() -> None:
+    async with httpx.AsyncClient() as client:
+        ranker = OllamaReranker(client, "http://ollama", "test")
+        token = {"token": "other", "logprob": -1.0}
+        with pytest.raises(PipelineBackendError, match="no usable"):
+            ranker._relevance({"logprobs": [token]})
+        for label, expected in [("yes", 1.0), ("no", 0.0)]:
+            first = {"token": label, "logprob": -0.1, "top_logprobs": [token]}
+            assert ranker._relevance({"logprobs": [first]}) == expected
+        first = {"token": "YES", "logprob": -1000, "top_logprobs": [{"token": "no", "logprob": -1000}]}
+        assert ranker._relevance({"logprobs": [first]}) == 0.5
+
+
 async def test_ollama_reranker_scores_from_yes_no_logprobs_and_reorders_qdrant_results() -> None:
     requests: list[dict[str, Any]] = []
 

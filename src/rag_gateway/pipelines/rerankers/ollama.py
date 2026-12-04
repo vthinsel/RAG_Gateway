@@ -94,13 +94,19 @@ class OllamaReranker:
                 "Ollama returned no token logprobs; reranking requires Ollama 0.12.11 or later"
             )
         first = logprobs[0]
-        candidates = first.get("top_logprobs") or [first]
+        candidates = [first, *(first.get("top_logprobs") or [])]
         best: dict[str, float] = {}
         for candidate in candidates:
             token = str(candidate.get("token", "")).strip().lower()
             logprob = candidate.get("logprob")
-            if token in {"yes", "no"} and isinstance(logprob, int | float):
+            if token in {"yes", "no"} and isinstance(logprob, int | float) and math.isfinite(logprob):
                 best[token] = max(best.get(token, -math.inf), float(logprob))
-        yes = math.exp(best["yes"]) if "yes" in best else 0.0
-        no = math.exp(best["no"]) if "no" in best else 0.0
-        return yes / (yes + no) if yes + no else 0.0
+        if not best:
+            raise PipelineBackendError(
+                f"Ollama reranker {self.model!r} returned no usable yes/no token logprobs. "
+                "Check the model, raw prompt format and /api/generate response."
+            )
+        peak = max(best.values())
+        yes = math.exp(best.get("yes", -math.inf) - peak)
+        no = math.exp(best.get("no", -math.inf) - peak)
+        return yes / (yes + no)
